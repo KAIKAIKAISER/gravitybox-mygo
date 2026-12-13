@@ -176,6 +176,32 @@ func TestCodexMetricsEngineAndBridgeStreaming(t *testing.T) {
 	}
 }
 
+func TestCodexTurnSummaryByModelAndSpikeGuard(t *testing.T) {
+	items := []CodexGenItem{
+		{Idx: 0, MaxStepIdx: 1, ModelName: "Orchestrator Model A", InTok: 100, OutTok: 400, Stream: 0.2, TotDur: 4.0, Ctx: 100},
+		{Idx: 1, MaxStepIdx: 2, ModelName: "Gemini 4 Neon (Medium)", InTok: 200, CacheRead: 800, OutTok: 600, Stream: 3.0, TotDur: 4.0, Ctx: 1200},
+		{Idx: 2, MaxStepIdx: 3, ModelName: "Claude Sonnet 4", InTok: 150, OutTok: 300, Stream: 2.0, TotDur: 2.5, Ctx: 1650},
+	}
+	turns := BuildCodexTurnSummaries(items, []int{0}, 0, 256000)
+	if len(turns) != 1 {
+		t.Fatalf("expected 1 turn, got %d", len(turns))
+	}
+	turn := turns[0]
+	// Stream 0.2s (< 0.5s) in step 0 must be excluded from stream TPS, so valid stream = (600+300)/(3+2) = 180 t/s.
+	if turn.Tps != 180 {
+		t.Fatalf("expected spike-guarded weighted TPS 180, got %d", turn.Tps)
+	}
+	if !strings.Contains(turn.Model, "(+1)") {
+		t.Fatalf("expected (+1) suffix in multi-model label, got %q", turn.Model)
+	}
+	if len(turn.ByModel) != 3 {
+		t.Fatalf("expected 3 models in ByModel, got %d", len(turn.ByModel))
+	}
+	if turn.ByModel[0].Model != "Orchestrator Model A" || turn.ByModel[0].Tps != 100 {
+		t.Fatalf("expected step 0 fallback to e2e TPS (400/4=100), got %+v", turn.ByModel[0])
+	}
+}
+
 func TestLiveCodexMetricsIfPresent(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {

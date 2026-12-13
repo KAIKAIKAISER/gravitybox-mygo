@@ -175,3 +175,77 @@ func TestSnapshotAndSwitchAntigravity234Credentials(t *testing.T) {
 		t.Fatal("expected SnapshotCurrentFromVscdb to abort when accounts.json is corrupt")
 	}
 }
+
+func TestThirdPartyScanSelectiveBackupAndDeleteJournalCleanup(t *testing.T) {
+	tmp := t.TempDir()
+	appData := filepath.Join(tmp, "roaming")
+	t.Setenv("APPDATA", appData)
+	t.Setenv("XDG_CONFIG_HOME", appData)
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("HOME", tmp)
+
+	origRead, origWrite, origDel := credReadFn, credWriteFn, credDeleteFn
+	t.Cleanup(func() { credReadFn, credWriteFn, credDeleteFn = origRead, origWrite, origDel })
+	creds := make(map[string]string)
+	credReadFn = func(service, account string) (string, bool, error) {
+		v, ok := creds[service+":"+account]
+		return v, ok, nil
+	}
+	credWriteFn = func(service, account, secret string) error {
+		creds[service+":"+account] = secret
+		return nil
+	}
+	credDeleteFn = func(service, account string) error {
+		delete(creds, service+":"+account)
+		return nil
+	}
+
+	// Seed Antigravity Cockpit directory & OpenCode file
+	cockpitDir := filepath.Join(tmp, ".antigravity_cockpit", "accounts")
+	openCodePath := filepath.Join(appData, "opencode", "antigravity-accounts.json")
+	if err := os.MkdirAll(cockpitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(openCodePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cockpitDir, "one.json"), []byte(`{"email":"cockpit@example.com","name":"Cockpit User","refreshToken":"rt-cockpit","accessToken":"at-cockpit"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(openCodePath, []byte(`{"accounts":[{"email":"opencode@example.com","refresh_token":"rt-opencode","name":"OpenCode User"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	preview, err := ScanAndImportLocalThirdPartyAccounts(true)
+	if err != nil || !preview.Found || len(preview.ResolvedPaths) != 2 {
+		t.Fatalf("unexpected dry-run scan: %+v err=%v", preview, err)
+	}
+
+	imported, err := ScanAndImportLocalThirdPartyAccounts(false)
+	if err != nil || imported.Imported != 2 || len(imported.Accounts) != 2 {
+		t.Fatalf("unexpected scan import: %+v err=%v", imported, err)
+	}
+
+	// Selective backup of only cockpit@example.com
+	backupPath := filepath.Join(tmp, "sel-backup.json")
+	outPath, count, err := ExportAccountsBackup(backupPath, []string{"cockpit@example.com"})
+	if err != nil || count != 1 || outPath != backupPath {
+		t.Fatalf("selective export failed: out=%q count=%d err=%v", outPath, count, err)
+	}
+	rawBackup, err := os.ReadFile(backupPath)
+	if err != nil || !strings.Contains(string(rawBackup), `"gravitybox.accounts.backup"`) || strings.Contains(string(rawBackup), "opencode@example.com") {
+		t.Fatalf("unexpected selective backup content: %s err=%v", string(rawBackup), err)
+	}
+
+	// Seed switch journal referencing opencode@example.com and verify DeleteAccount clears it
+	journalPath := filepath.Join(config.StateDir(), "switch-journal.json")
+	if err := os.WriteFile(journalPath, []byte(`{"target_email":"opencode@example.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteAccount("opencode@example.com"); err != nil {
+		t.Fatalf("DeleteAccount failed: %v", err)
+	}
+	if _, err := os.Stat(journalPath); !os.IsNotExist(err) {
+		t.Fatalf("expected switch-journal.json removed when deleting referenced account, err=%v", err)
+	}
+}

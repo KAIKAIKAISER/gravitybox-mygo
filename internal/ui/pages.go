@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -52,9 +53,9 @@ func (a *App) overviewPage(c *mygoui.Context) {
 		mygoui.Row(c).Gap(8).AlignItems(mygoui.Center).Children(func() {
 			display := "未检测到已登录账号"
 			if a.liveQuota.Connected {
-				display = a.liveQuota.Email
+				display = a.maskEmail(a.liveQuota.Email)
 				if a.liveQuota.Name != "" && a.liveQuota.Name != a.liveQuota.Email {
-					display = a.liveQuota.Name
+					display = a.maskName(a.liveQuota.Name)
 				}
 			}
 			mygoui.Text(c, display).FontSize(16).Bold()
@@ -62,12 +63,21 @@ func (a *App) overviewPage(c *mygoui.Context) {
 				mygoui.Badge(c, a.liveQuota.Tier)
 			}
 			mygoui.Spacer(c)
+			eyeSvg := svgEye
+			eyeTip := "隐私脱敏 (Ctrl+Shift+M)"
+			if a.privacyMask {
+				eyeSvg = svgEyeOff
+				eyeTip = "取消脱敏 (Ctrl+Shift+M)"
+			}
+			if a.svgIconButton(c, eyeSvg, eyeTip, false).Clicked() {
+				a.privacyMask = !a.privacyMask
+			}
 			if mygoui.Button(c, "刷新配额").Clicked() {
 				a.refreshAsync()
 			}
 		})
 		if a.liveQuota.Connected && a.liveQuota.Email != "" && a.liveQuota.Name != "" && a.liveQuota.Name != a.liveQuota.Email {
-			mygoui.Text(c, a.liveQuota.Email).FontSize(12).TextColor(t.TextMuted)
+			mygoui.Text(c, a.maskEmail(a.liveQuota.Email)).FontSize(12).TextColor(t.TextMuted)
 		}
 
 		if !a.liveQuota.Connected {
@@ -161,6 +171,15 @@ func (a *App) accountsPage(c *mygoui.Context) {
 	t := c.Theme()
 	mygoui.Row(c).Gap(8).AlignItems(mygoui.Center).Children(func() {
 		mygoui.Text(c, a.t("nav.accounts", "账号")).FontSize(22).Bold().Grow(1)
+		eyeSvg := svgEye
+		eyeTip := "隐私脱敏 (Ctrl+Shift+M)"
+		if a.privacyMask {
+			eyeSvg = svgEyeOff
+			eyeTip = "取消脱敏 (Ctrl+Shift+M)"
+		}
+		if a.svgIconButton(c, eyeSvg, eyeTip, false).Clicked() {
+			a.privacyMask = !a.privacyMask
+		}
 		collapseLabel := "收起配额"
 		if a.allCollapsed {
 			collapseLabel = "展开配额"
@@ -173,6 +192,20 @@ func (a *App) accountsPage(c *mygoui.Context) {
 			if a.liveQuota.Email != "" {
 				a.collapsedAccounts[a.liveQuota.Email] = a.allCollapsed
 			}
+		}
+		if mygoui.Button(c, "导入第三方…").Clicked() {
+			a.showThirdPartyModal = true
+			a.scanThirdPartyAccountsAsync(true)
+		}
+		if mygoui.Button(c, "导出备份…").Disabled(len(a.savedAccounts) == 0).Clicked() {
+			a.backupNotice = ""
+			a.backupSelection = make(map[string]bool, len(a.savedAccounts))
+			for _, acc := range a.savedAccounts {
+				if acc.HasCredentialSnapshot {
+					a.backupSelection[acc.Email] = true
+				}
+			}
+			a.showBackupExportModal = true
 		}
 		if mygoui.Button(c, "刷新配额").Clicked() {
 			a.refreshAsync()
@@ -267,7 +300,7 @@ func (a *App) renderAccountCard(c *mygoui.Context, email, displayName, tier stri
 	mygoui.Column(c.Key("acard-"+email)).Padding(16).Gap(12).Radius(12).Background(cardBg).Border(1, borderCol).Children(func() {
 		mygoui.Column(c).Gap(6).Children(func() {
 			mygoui.Row(c).Gap(8).AlignItems(mygoui.Center).Children(func() {
-				mygoui.Text(c, displayName).FontSize(15).Bold().NoWrap()
+				mygoui.Text(c, a.maskName(displayName)).FontSize(15).Bold().NoWrap()
 				if tier != "" {
 					mygoui.Badge(c, tier)
 				}
@@ -308,7 +341,7 @@ func (a *App) renderAccountCard(c *mygoui.Context, email, displayName, tier stri
 			if displayName != email || isActive || isSaved {
 				mygoui.Row(c).Gap(8).AlignItems(mygoui.Center).Children(func() {
 					if displayName != email {
-						mygoui.Text(c, email).FontSize(12).TextColor(t.TextMuted)
+						mygoui.Text(c, a.maskEmail(email)).FontSize(12).TextColor(t.TextMuted)
 					}
 					if hasCred {
 						mygoui.Badge(c, "✓ 已保存登录凭据").
@@ -367,7 +400,21 @@ func (a *App) usagePage(c *mygoui.Context) {
 			if mygoui.Button(c, "刷新").Clicked() {
 				a.refreshAsync()
 			}
-			if mygoui.Button(c, "导出…").Clicked() {
+			if mygoui.Button(c, "导出 CSV").Clicked() {
+				acctFilter := a.usageAcctFilter
+				if acctFilter == "全部账号" || acctFilter == "" {
+					acctFilter = "all"
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				path, nRows, err := usage.ExportCSV(ctx, a.usagePeriod, acctFilter)
+				cancel()
+				if err != nil {
+					a.statusNotice = fmt.Sprintf("CSV 导出失败: %v", err)
+				} else {
+					a.statusNotice = fmt.Sprintf("已导出 %d 条 CSV 记录至: %s", nRows, path)
+				}
+			}
+			if mygoui.Button(c, "导出 JSON").Clicked() {
 				path, err := usage.ExportJSON(a.usageSummary)
 				if err != nil {
 					a.statusNotice = fmt.Sprintf("导出失败: %v", err)
@@ -453,22 +500,41 @@ func (a *App) usagePage(c *mygoui.Context) {
 			mygoui.Meter(c, a.usageSummary.CacheHitRate, 0, 100, &mygoui.MeterLevels{
 				NormalColor: mygoui.RGB(37, 99, 235),
 			}).Label("缓存命中率")
+			mygoui.Divider(c)
+			tpsVal := "—"
+			tpsSub := "暂无符合条件的流式速度样本 (≥10 tok, ≥0.1s)"
+			if a.usageSummary.SpeedSampleCount > 0 {
+				tpsVal = fmt.Sprintf("%.1f tok/s", a.usageSummary.AvgOutputTPS)
+				tpsSub = fmt.Sprintf("基于 %d 次流式生成加权计算", a.usageSummary.SpeedSampleCount)
+			}
+			mygoui.Row(c).AlignItems(mygoui.Center).Children(func() {
+				mygoui.Column(c).Grow(1).Gap(2).Children(func() {
+					mygoui.Text(c, "平均生成速度").FontSize(13).Bold()
+					mygoui.Text(c, tpsSub).FontSize(12).TextColor(t.TextMuted)
+				})
+				mygoui.Text(c, tpsVal).FontSize(18).Bold()
+			})
 		})
 	})
 
-	// Model Usage List Card
+	// Model Usage List Card (with By Model / By Effort toggle)
 	a.card(c, "", func() {
-		mygoui.Row(c).AlignItems(mygoui.Center).Children(func() {
+		rows := a.usageSummary.Models
+		if a.usageGroupMode == 1 {
+			rows = a.usageSummary.EffortModels
+		}
+		mygoui.Row(c).Gap(8).AlignItems(mygoui.Center).Children(func() {
 			mygoui.Text(c, "模型用量").FontSize(15).Bold().Grow(1)
-			mygoui.Badge(c, fmt.Sprintf("%d 个模型", len(a.usageSummary.Models)))
+			mygoui.Segmented(c, &a.usageGroupMode, "按模型", "按档位").Label("分组模式")
+			mygoui.Badge(c, fmt.Sprintf("%d 项", len(rows)))
 		})
-		if len(a.usageSummary.Models) == 0 {
+		if len(rows) == 0 {
 			mygoui.Text(c, "当前时间范围暂无模型用量记录").FontSize(12).TextColor(t.TextMuted)
 			return
 		}
 		totalUSD := a.usageSummary.PeriodUSD
 		totalTok := max(int64(1), a.usageSummary.PeriodTokens)
-		for _, m := range a.usageSummary.Models {
+		for _, m := range rows {
 			share := float64(m.TotalTokens) * 100 / float64(totalTok)
 			if totalUSD > 0 {
 				share = m.EstimatedUSD * 100 / totalUSD
@@ -480,11 +546,25 @@ func (a *App) usagePage(c *mygoui.Context) {
 			} else if len(low) > 0 && (low[0] == 'g' && (len(low) > 1 && low[1] == 'p')) {
 				iconKey = "openai"
 			}
-			mygoui.Row(c.Key("umrow-"+m.Model)).Gap(10).AlignItems(mygoui.Center).Padding(6, 0).Children(func() {
+			rowKey := "umrow-" + m.Model + "|" + m.Effort
+			mygoui.Row(c.Key(rowKey)).Gap(10).AlignItems(mygoui.Center).Padding(6, 0).Children(func() {
 				a.modelIconBadge(c, iconKey)
 				mygoui.Column(c).Grow(1).Gap(2).Children(func() {
-					mygoui.Text(c, m.Model).FontSize(13).Bold().NoWrap()
-					mygoui.Text(c, fmt.Sprintf("%s Token · %d req", usage.FormatTokens(m.TotalTokens), m.RequestCount)).FontSize(11).TextColor(t.TextMuted).NoWrap()
+					mygoui.Row(c).Gap(6).AlignItems(mygoui.Center).Children(func() {
+						mygoui.Text(c, m.Model).FontSize(13).Bold().NoWrap()
+						if a.usageGroupMode == 1 {
+							effLabel := m.Effort
+							if effLabel == "" {
+								effLabel = "Standard"
+							}
+							mygoui.Badge(c, effLabel)
+						}
+					})
+					sub := fmt.Sprintf("%s Token · %d req", usage.FormatTokens(m.TotalTokens), m.RequestCount)
+					if m.AvgOutputTPS > 0 {
+						sub += fmt.Sprintf(" · %.1f tok/s", m.AvgOutputTPS)
+					}
+					mygoui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).NoWrap()
 				})
 				mygoui.Column(c).AlignItems(mygoui.End).Gap(2).Children(func() {
 					mygoui.Text(c, usage.FormatUSD(m.EstimatedUSD)).FontSize(13).Bold().NoWrap()

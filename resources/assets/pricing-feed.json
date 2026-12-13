@@ -1,11 +1,12 @@
 {
-  "version": "2026-11-19",
+  "version": "2026-12-10-r1",
   "schema": 1,
-  "updatedAt": "2026-11-19T00:00:00Z",
+  "updatedAt": "2026-12-10T06:30:00Z",
   "source": "https://raw.githubusercontent.com/Enzoo404/gravitybox/main/assets/pricing-feed.json",
   "aliases": {
     "gemini-pro-orchestrator-g1-pro": "gemini-4-argon",
     "gemini-pro-orchestrator-argon": "gemini-4-argon",
+    "gemini-pro-orchestrator-carbon": "gemini-4-carbon",
     "gemini-pro-orchestrator-neon": "gemini-4-neon",
     "gemini-pro-orchestrator": "gemini-4-argon",
     "orchestrator (argon)": "gemini-4-argon",
@@ -18,17 +19,26 @@
     "gemini-flash-worker": "gemini-3.8-flash",
     "Gemini Flash": "gemini-3.8-flash",
     "gemini-flash": "gemini-3.8-flash",
+    "gemini-4-carbon-tiered": "gemini-4-carbon",
+    "gemini-4-carbon-tiered-low": "gemini-4-carbon",
+    "gemini-4-carbon-tiered-medium": "gemini-4-carbon",
+    "gemini-4-carbon-tiered-high": "gemini-4-carbon",
+    "gemini-4-carbon-tiered-xhigh": "gemini-4-carbon",
+    "gemini-4-carbon-tiered-extra": "gemini-4-carbon",
+    "gemini-4-carbon-tiered-extra-high": "gemini-4-carbon",
     "gemini-4-hydrogen-tiered": "gemini-4-hydrogen",
     "gemini-4-hydrogen-tiered-low": "gemini-4-hydrogen",
     "gemini-4-hydrogen-tiered-medium": "gemini-4-hydrogen",
     "gemini-4-hydrogen-tiered-high": "gemini-4-hydrogen",
     "gemini-4-hydrogen-tiered-xhigh": "gemini-4-hydrogen",
+    "gemini-4-hydrogen-tiered-extra": "gemini-4-hydrogen",
     "gemini-4-hydrogen-tiered-extra-high": "gemini-4-hydrogen",
     "gemini-4-neon-tiered": "gemini-4-neon",
     "gemini-4-neon-tiered-low": "gemini-4-neon",
     "gemini-4-neon-tiered-medium": "gemini-4-neon",
     "gemini-4-neon-tiered-high": "gemini-4-neon",
     "gemini-4-neon-tiered-xhigh": "gemini-4-neon",
+    "gemini-4-neon-tiered-extra": "gemini-4-neon",
     "gemini-4-neon-tiered-extra-high": "gemini-4-neon",
     "MODEL_PLACEHOLDER_M667": "gemini-4-carbon",
     "MODEL_PLACEHOLDER_M668": "gemini-4-argon",
@@ -36,78 +46,119 @@
     "MODEL_PLACEHOLDER_M681": "gemini-4-argon"
   },
   "activeModels": [
-    "gemini-4-carbon",
-    "gemini-4-argon",
     "gemini-4-neon",
+    "gemini-4-carbon",
     "gemini-4-hydrogen",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5"
+  ],
+  "feedModels": [
     "gemini-3.8-flash",
+    "gemini-3.8-pro",
+    "gemini-3.1-pro",
+    "gemini-3-pro",
+    "gemini-2.5-pro",
+    "gemini-2.5-flash",
+    "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
-    "gpt-oss-120b"
+    "claude-opus-4-6",
+    "claude-sonnet-4-6",
+    "claude-3-7-sonnet",
+    "claude-3-5-sonnet",
+    "claude-3-5-haiku",
+    "gpt-4o",
+    "gpt-4o-mini",
+    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash-lite"
   ],
   "models": {
     "gemini-3.8-flash": {
-      "displayName": "Gemini 3.8 Flash"
+      "displayName": "Gemini 3.8 Flash",
+      "capacityTokens": 200000
     },
     "gemini-3.8-pro": {
-      "displayName": "Gemini 3.8 Pro"
+      "displayName": "Gemini 3.8 Pro",
+      "capacityTokens": 200000
     },
     "gemini-3.1-pro": {
-      "displayName": "Gemini 3.1 Pro"
+      "displayName": "Gemini 3.1 Pro",
+      "capacityTokens": 200000
+    },
+    "gemini-3-pro": {
+      "displayName": "Gemini 3 Pro",
+      "capacityTokens": 200000
     },
     "gemini-2.5-pro": {
-      "displayName": "Gemini 2.5 Pro"
+      "displayName": "Gemini 2.5 Pro",
+      "capacityTokens": 200000
     },
     "gemini-2.5-flash": {
-      "displayName": "Gemini 2.5 Flash"
+      "displayName": "Gemini 2.5 Flash",
+      "capacityTokens": 200000
     },
     "gemini-4-argon": {
-      "displayName": "Gemini 4 Argon"
+      "displayName": "Gemini 4 Argon",
+      "capacityTokens": 200000
     },
     "gemini-4-carbon": {
-      "displayName": "Gemini 4 Carbon"
+      "displayName": "Gemini 4 Carbon",
+      "capacityTokens": 200000
     },
     "gemini-4-hydrogen": {
-      "displayName": "Gemini 4 Hydrogen"
+      "displayName": "Gemini 4 Hydrogen",
+      "capacityTokens": 200000
     },
     "gemini-4-neon": {
-      "displayName": "Gemini 4 Neon"
+      "displayName": "Gemini 4 Neon",
+      "capacityTokens": 512000
     },
     "claude-opus-5-5": {
-      "displayName": "Claude Opus 5.5"
+      "displayName": "Claude Opus 5.5",
+      "capacityTokens": 200000
     },
     "claude-sonnet-5-5": {
-      "displayName": "Claude Sonnet 5.5"
+      "displayName": "Claude Sonnet 5.5",
+      "capacityTokens": 200000
     },
     "claude-opus-4-6": {
-      "displayName": "Claude Opus 4.6"
+      "displayName": "Claude Opus 4.6",
+      "capacityTokens": 200000
     },
     "claude-sonnet-4-6": {
-      "displayName": "Claude Sonnet 4.6"
+      "displayName": "Claude Sonnet 4.6",
+      "capacityTokens": 200000
     },
     "claude-3-7-sonnet": {
-      "displayName": "Claude 3.7 Sonnet"
+      "displayName": "Claude 3.7 Sonnet",
+      "capacityTokens": 200000
     },
     "claude-3-5-sonnet": {
-      "displayName": "Claude 3.5 Sonnet"
+      "displayName": "Claude 3.5 Sonnet",
+      "capacityTokens": 200000
     },
     "claude-3-5-haiku": {
-      "displayName": "Claude 3.5 Haiku"
+      "displayName": "Claude 3.5 Haiku",
+      "capacityTokens": 200000
     },
     "gpt-4o": {
-      "displayName": "GPT-4o"
+      "displayName": "GPT-4o",
+      "capacityTokens": 128000
     },
     "gpt-4o-mini": {
-      "displayName": "GPT-4o mini"
-    },
-    "gpt-oss-120b": {
-      "displayName": "GPT-OSS 120B"
+      "displayName": "GPT-4o mini",
+      "capacityTokens": 128000
     },
     "gemini-2.5-flash-lite": {
-      "displayName": "Gemini 2.5 Flash Lite"
+      "displayName": "Gemini 2.5 Flash Lite",
+      "capacityTokens": 200000
     },
     "gemini-3.5-flash-lite": {
-      "displayName": "Gemini 3.5 Flash Lite"
+      "displayName": "Gemini 3.5 Flash Lite",
+      "capacityTokens": 200000
     }
   },
   "prices": {
@@ -125,7 +176,9 @@
           "conditions": "文本基准；输入/输出采用限时优惠；缓存采用缓存读取基准，优惠截至2026-12-31",
           "checkedAt": "2026-11-02",
           "validUntil": "2026-12-31T23:59:59Z",
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Text benchmark; promotional input/output rate and cache-read rate through 2026-12-31"
         }
       },
       {
@@ -140,7 +193,9 @@
           "platform": "Google Cloud 标准 Global API",
           "conditions": "文本基准；恢复为标准全量定价（2027-01-01生效）",
           "checkedAt": "2026-11-02",
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Text benchmark; reverted to standard list pricing (effective 2027-01-01)"
         }
       }
     ],
@@ -159,7 +214,9 @@
           "checkedAt": "2026-11-02",
           "validFrom": null,
           "validUntil": null,
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud official Gemini 3.8 Pro reasoning model standard benchmark"
         }
       }
     ],
@@ -186,7 +243,38 @@
           "checkedAt": "2026-11-02",
           "validFrom": null,
           "validUntil": null,
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud official Gemini 3.1 Pro standard text benchmark (<=200k tokens)"
+        }
+      }
+    ],
+    "gemini-3-pro": [
+      {
+        "model": "gemini-3-pro",
+        "validFrom": null,
+        "validUntil": null,
+        "input": 2,
+        "output": 12,
+        "cached": 0.2,
+        "contextTiers": [
+          {
+            "thresholdTokens": 200000,
+            "input": 4,
+            "output": 18,
+            "cached": 0.4
+          }
+        ],
+        "provenance": {
+          "sourceUrl": "https://cloud.google.com/model-garden/pricing?hl=en",
+          "platform": "Google Cloud 标准 Global API",
+          "conditions": "Google Cloud 官方 Gemini 3 Pro 历史标准文本基准 (<=200k Tokens)",
+          "checkedAt": "2026-12-10",
+          "validFrom": null,
+          "validUntil": null,
+          "verification": "historical",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud official Gemini 3 Pro historical standard text benchmark (<=200k tokens)"
         }
       }
     ],
@@ -198,6 +286,14 @@
         "input": 1.25,
         "output": 10,
         "cached": 0.125,
+        "contextTiers": [
+          {
+            "thresholdTokens": 200000,
+            "input": 2.5,
+            "output": 15,
+            "cached": 0.25
+          }
+        ],
         "provenance": {
           "sourceUrl": "https://cloud.google.com/model-garden/pricing?hl=en",
           "platform": "Google Cloud 标准 Global API",
@@ -205,7 +301,9 @@
           "checkedAt": null,
           "validFrom": null,
           "validUntil": null,
-          "verification": "historical"
+          "verification": "historical",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Historical benchmark; excludes regional, long-context, or cache-write surcharges; verify against official source"
         }
       }
     ],
@@ -224,7 +322,9 @@
           "checkedAt": "2026-11-12",
           "validFrom": "2026-11-12T00:00:00Z",
           "validUntil": null,
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud standard text reference rate; 2026-11-12 marks local audit baseline rather than an official price-change date"
         }
       }
     ],
@@ -242,7 +342,9 @@
           "conditions": "Google Cloud 官方推广期标准 Global API 文本基准（优惠截至2026-11-30）",
           "checkedAt": "2026-11-02",
           "validUntil": "2026-11-30T23:59:59Z",
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud official promotional Global API text benchmark (promotional through 2026-11-30)"
         }
       },
       {
@@ -257,7 +359,9 @@
           "platform": "Google Cloud 标准 Global API",
           "conditions": "Google Cloud 官方 Argon 标准定价（2026-12-01生效）",
           "checkedAt": "2026-11-02",
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud official Argon standard pricing (effective 2026-12-01)"
         }
       }
     ],
@@ -273,7 +377,9 @@
           "conditions": "Google Cloud 官方推广期标准 Global API 文本基准（优惠截至2026-11-30）",
           "checkedAt": "2026-11-13",
           "validUntil": "2026-11-30T23:59:59Z",
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud official promotional Global API text benchmark (promotional through 2026-11-30)"
         },
         "validFrom": null,
         "validUntil": "2026-11-30T23:59:59Z"
@@ -289,7 +395,9 @@
           "conditions": "Google Cloud 官方 Carbon 标准定价（2026-12-01生效）",
           "checkedAt": "2026-11-13",
           "validUntil": null,
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud official Carbon standard pricing (effective 2026-12-01)"
         },
         "validFrom": "2026-12-01T00:00:00Z",
         "validUntil": null
@@ -310,7 +418,9 @@
           "conditions": "Google Cloud 官方 Gemini 4 Hydrogen 标准 Global API 文本基准（<=200k Tokens；缓存写入 $1.875 自 2027-01-12 起生效）",
           "checkedAt": "2026-11-13",
           "validUntil": "2027-01-11T23:59:59Z",
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud official Gemini 4 Hydrogen standard Global API text benchmark (<=200k tokens; cache write $1.875 effective 2027-01-12)"
         }
       },
       {
@@ -326,7 +436,9 @@
           "platform": "Google Cloud 标准 Global API",
           "conditions": "Google Cloud 官方 Gemini 4 Hydrogen 标准 Global API 文本基准（<=200k Tokens；含缓存写入 $1.875）",
           "checkedAt": "2026-11-13",
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud official Gemini 4 Hydrogen standard Global API text benchmark (<=200k tokens; includes cache write $1.875)"
         }
       }
     ],
@@ -345,7 +457,9 @@
           "conditions": "Google Cloud 官方 Gemini 4 Neon 标准 Global API 文本基准（<=200k Tokens；缓存写入 $3.75 自 2027-01-12 起生效）",
           "checkedAt": "2026-11-19",
           "validUntil": "2027-01-11T23:59:59Z",
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud official Gemini 4 Neon standard Global API text benchmark (<=200k tokens; cache write $3.75 effective 2027-01-12)"
         }
       },
       {
@@ -361,7 +475,9 @@
           "platform": "Google Cloud 标准 Global API",
           "conditions": "Google Cloud 官方 Gemini 4 Neon 标准 Global API 文本基准（<=200k Tokens；含缓存写入 $3.75）",
           "checkedAt": "2026-11-19",
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud official Gemini 4 Neon standard Global API text benchmark (<=200k tokens; includes cache write $3.75)"
         }
       }
     ],
@@ -379,7 +495,9 @@
           "platform": "Anthropic 标准 API",
           "conditions": "前期参考 Claude Opus 标准 API 文本基准估算（含 Medium / High / Thinking 变体）",
           "checkedAt": "2026-10-23",
-          "verification": "historical"
+          "verification": "historical",
+          "platformEn": "Anthropic Standard API",
+          "conditionsEn": "Previously estimated from Claude Opus standard API text benchmark (including Medium / High / Thinking variants)"
         }
       },
       {
@@ -395,7 +513,9 @@
           "platform": "Anthropic 标准 API",
           "conditions": "Anthropic 官方 Claude Opus 5.5 标准 API 最新降价（含 Medium / High / Thinking 变体）",
           "checkedAt": "2026-11-02",
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Anthropic Standard API",
+          "conditionsEn": "Anthropic official Claude Opus 5.5 standard API updated pricing (including Medium / High / Thinking variants)"
         }
       }
     ],
@@ -409,11 +529,13 @@
         "cached": 0.3,
         "cacheWrite": 3.75,
         "provenance": {
-          "sourceUrl": "https://www.anthropic.com/pricing",
+          "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
           "platform": "Anthropic 标准 API",
           "conditions": "前期参考 Claude Sonnet 系列标准 API 文本基准估算",
           "checkedAt": "2026-10-23",
-          "verification": "historical"
+          "verification": "historical",
+          "platformEn": "Anthropic Standard API",
+          "conditionsEn": "Previously estimated from Claude Sonnet series standard API text benchmark"
         }
       },
       {
@@ -425,11 +547,13 @@
         "cached": 0.1,
         "cacheWrite": 2.5,
         "provenance": {
-          "sourceUrl": "https://www.anthropic.com/pricing",
+          "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
           "platform": "Anthropic 标准 API",
           "conditions": "Anthropic 官方 Claude Sonnet 5.5 标准 API 最新降价",
           "checkedAt": "2026-11-02",
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Anthropic Standard API",
+          "conditionsEn": "Anthropic official Claude Sonnet 5.5 standard API updated pricing"
         }
       }
     ],
@@ -449,7 +573,9 @@
           "checkedAt": "2026-10-22",
           "validFrom": null,
           "validUntil": null,
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Anthropic Standard API",
+          "conditionsEn": "Historical benchmark; cache read $0.50/MTok, cache write $6.25/MTok"
         }
       }
     ],
@@ -463,13 +589,15 @@
         "cached": 0.3,
         "cacheWrite": 3.75,
         "provenance": {
-          "sourceUrl": "https://www.anthropic.com/pricing",
+          "sourceUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
           "platform": "Anthropic 标准 API",
           "conditions": "文本基准；缓存读取 $0.30/MTok，缓存写入 $3.75/MTok；不含工具费用",
           "checkedAt": "2026-10-23",
           "validFrom": null,
           "validUntil": null,
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Anthropic Standard API",
+          "conditionsEn": "Text benchmark; cache read $0.30/MTok, cache write $3.75/MTok; excludes tool charges"
         }
       }
     ],
@@ -489,7 +617,9 @@
           "checkedAt": null,
           "validFrom": null,
           "validUntil": null,
-          "verification": "historical"
+          "verification": "historical",
+          "platformEn": "Anthropic Standard API",
+          "conditionsEn": "Historical benchmark; excludes regional, long-context, or cache-write surcharges; verify against official source"
         }
       }
     ],
@@ -509,7 +639,9 @@
           "checkedAt": null,
           "validFrom": null,
           "validUntil": null,
-          "verification": "historical"
+          "verification": "historical",
+          "platformEn": "Anthropic Standard API",
+          "conditionsEn": "Historical benchmark; excludes regional, long-context, or cache-write surcharges; verify against official source"
         }
       }
     ],
@@ -529,7 +661,9 @@
           "checkedAt": "2026-11-12",
           "validFrom": null,
           "validUntil": null,
-          "verification": "confirmed"
+          "verification": "confirmed",
+          "platformEn": "Anthropic Standard API",
+          "conditionsEn": "Anthropic official Claude 3.5 Haiku standard text benchmark"
         }
       }
     ],
@@ -548,7 +682,9 @@
           "checkedAt": null,
           "validFrom": null,
           "validUntil": null,
-          "verification": "historical"
+          "verification": "historical",
+          "platformEn": "OpenAI Standard API",
+          "conditionsEn": "Historical benchmark; excludes regional, long-context, or cache-write surcharges; verify against official source"
         }
       }
     ],
@@ -567,26 +703,9 @@
           "checkedAt": null,
           "validFrom": null,
           "validUntil": null,
-          "verification": "historical"
-        }
-      }
-    ],
-    "gpt-oss-120b": [
-      {
-        "model": "gpt-oss-120b",
-        "validFrom": null,
-        "validUntil": null,
-        "input": 0.15,
-        "output": 0.6,
-        "cached": 0.075,
-        "provenance": {
-          "sourceUrl": "https://developers.openai.com/api/docs/pricing",
-          "platform": "开放权重模型 API 参考基准",
-          "conditions": "参考同类开放权重 120B 模型公开 API 基准估算",
-          "checkedAt": "2026-10-23",
-          "validFrom": null,
-          "validUntil": null,
-          "verification": "historical"
+          "verification": "historical",
+          "platformEn": "OpenAI Standard API",
+          "conditionsEn": "Historical benchmark; excludes regional, long-context, or cache-write surcharges; verify against official source"
         }
       }
     ],
@@ -605,7 +724,9 @@
           "checkedAt": "2026-11-18",
           "validFrom": null,
           "validUntil": null,
-          "verification": "historical"
+          "verification": "historical",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud standard text reference rate (Gemini 2.5 Flash-Lite historical benchmark)"
         }
       }
     ],
@@ -624,7 +745,9 @@
           "checkedAt": "2026-11-18",
           "validFrom": null,
           "validUntil": null,
-          "verification": "historical"
+          "verification": "historical",
+          "platformEn": "Google Cloud Standard Global API",
+          "conditionsEn": "Google Cloud standard text reference rate (Gemini 3.5 Flash-Lite historical benchmark)"
         }
       }
     ]

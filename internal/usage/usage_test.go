@@ -338,3 +338,96 @@ func TestSummaryCacheInvalidatesOnSessionAccountSwitch(t *testing.T) {
 		t.Fatalf("expected second@example.com=1 req/250 tok after switch, got reqs=%d tok=%d", sAfter.PeriodRequests, sAfter.PeriodTokens)
 	}
 }
+
+func TestMultiDirSpeedEffortCSVAndInsights(t *testing.T) {
+	resetUsageCachesForTest()
+	t.Cleanup(resetUsageCachesForTest)
+
+	tmp := t.TempDir()
+	appData := filepath.Join(tmp, "roaming")
+	t.Setenv("APPDATA", appData)
+	t.Setenv("XDG_CONFIG_HOME", appData)
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("HOME", tmp)
+
+	cliConvDir := filepath.Join(config.GeminiDir(), "antigravity-cli", "conversations")
+	agDir := filepath.Join(config.GeminiDir(), "antigravity")
+	if err := os.MkdirAll(cliConvDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(agDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	now := time.Now().Unix()
+
+	seedDB := func(dbPath string, modelLabel string, inTok, outTok, cacheRead uint64, streamSec uint64) {
+		db, err := sqlite.Open(ctx, dbPath, sqlite.OpenOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, stmt := range []string{
+			`CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB)`,
+			`CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY, data BLOB)`,
+		} {
+			if _, err = db.Query(ctx, stmt); err != nil {
+				_ = db.Close()
+				t.Fatal(err)
+			}
+		}
+		tsBlob := append(pbVarintField(1, uint64(now-60)), pbVarintField(2, 0)...)
+		if _, err := db.Query(ctx, "INSERT INTO steps(idx, step_type, status, metadata) VALUES (1, 15, 3, ?)", pbBytesField(1, tsBlob)); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		u := append(pbVarintField(2, inTok), pbVarintField(3, outTok)...)
+		u = append(u, pbVarintField(5, cacheRead)...)
+		streamBlob := append(pbVarintField(1, streamSec), pbVarintField(2, 0)...)
+		ttftBlob := append(pbVarintField(1, 1), pbVarintField(2, 0)...)
+		chatMeta := pbBytesField(4, u)
+		chatMeta = append(chatMeta, pbBytesField(11, ttftBlob)...)
+		chatMeta = append(chatMeta, pbBytesField(12, streamBlob)...)
+		chatMeta = append(chatMeta, pbBytesField(21, []byte(modelLabel))...)
+		outer := append(pbBytesField(1, chatMeta), pbBytesField(2, pbVarint(1))...)
+		if _, err := db.Query(ctx, "INSERT INTO gen_metadata(idx, data) VALUES (0, ?)", outer); err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		_ = db.Close()
+	}
+
+	// 1. CLI conversation DB: 200 out / 2s = 100 tok/s, High effort
+	seedDB(filepath.Join(cliConvDir, "cli-1.db"), "Gemini 4 Neon (High)", 100, 200, 900, 2)
+	// 2. Archive DB: 100 out / 2s = 50 tok/s, Low effort -> combined weighted TPS = 300 / 4 = 75.0
+	seedDB(filepath.Join(agDir, "token_usage_archive.db"), "Gemini 4 Neon (Low)", 100, 100, 400, 2)
+
+	s := LoadSummary(ctx, 1, "all")
+	if s.PeriodRequests != 2 || s.PeriodTokens != 1800 {
+		t.Fatalf("expected 2 requests / 1800 tokens across cli+archive, got reqs=%d tok=%d", s.PeriodRequests, s.PeriodTokens)
+	}
+	if s.SpeedSampleCount != 2 || math.Abs(s.AvgOutputTPS-75.0) > 1e-6 {
+		t.Fatalf("expected weighted AvgOutputTPS=75.0 (n=2), got %.2f (n=%d)", s.AvgOutputTPS, s.SpeedSampleCount)
+	}
+	if len(s.EffortModels) != 2 {
+		t.Fatalf("expected 2 EffortModels rows (High + Low), got %d: %+v", len(s.EffortModels), s.EffortModels)
+	}
+
+	csvPath, rows, err := ExportCSV(ctx, 1, "all")
+	if err != nil || rows != 2 {
+		t.Fatalf("ExportCSV failed: path=%q rows=%d err=%v", csvPath, rows, err)
+	}
+	csvBytes, err := os.ReadFile(csvPath)
+	if err != nil || len(csvBytes) < 10 || csvBytes[0] != 0xEF {
+		t.Fatalf("expected UTF-8 BOM CSV at %s, err=%v", csvPath, err)
+	}
+
+	rep := LoadInsights(ctx, "7d", "all")
+	if !rep.HasData || rep.TotalRequests != 2 || len(rep.Dimensions) != 5 {
+		t.Fatalf("unexpected InsightsReport: %+v", rep)
+	}
+	if rep.AvgOutputTPS != 75.0 || rep.MedianTTFT <= 0 {
+		t.Fatalf("unexpected Insights speed/ttft: tps=%.1f ttft=%.2f", rep.AvgOutputTPS, rep.MedianTTFT)
+	}
+}

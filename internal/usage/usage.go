@@ -1,7 +1,9 @@
 package usage
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -9,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,12 +25,17 @@ import (
 	"gravitybox-mygo/resources"
 )
 
-// ModelSummary summarizes token, cost, and request stats for one model.
+// ModelSummary summarizes token, cost, and request stats for one model (and optional thinking effort).
 type ModelSummary struct {
-	Model        string
-	TotalTokens  int64
-	RequestCount int64
-	EstimatedUSD float64
+	Model            string
+	Effort           string
+	TotalTokens      int64
+	RequestCount     int64
+	EstimatedUSD     float64
+	AvgOutputTPS     float64
+	SpeedSampleCount int64
+	speedOutTok      int64
+	speedDurSec      float64
 }
 
 // ChartBucket represents one bar in the usage distribution chart.
@@ -36,15 +44,19 @@ type ChartBucket struct {
 	Tokens int64
 }
 
-// EventRecord represents a single recent API usage event for the request details dialog.
+// EventRecord represents a single recent API usage event for the request details dialog and CSV export.
 type EventRecord struct {
-	Timestamp    int64
-	Model        string
-	InputTokens  int64
-	CachedTokens int64
-	OutputTokens int64
-	TotalTokens  int64
-	EstimatedUSD float64
+	Timestamp        int64
+	Model            string
+	Effort           string
+	InputTokens      int64
+	CachedTokens     int64
+	CacheWriteTokens int64
+	OutputTokens     int64
+	TotalTokens      int64
+	EstimatedUSD     float64
+	StreamDur        float32
+	TTFT             float32
 }
 
 // PriceEntry describes one model's token pricing per 1M tokens.
@@ -73,13 +85,16 @@ type Summary struct {
 	PeriodCached     int64
 	PeriodCacheWrite int64
 	PeriodOutput     int64
-	PeriodUSD       float64
-	PeriodRequests  int64
-	AvgTokensPerReq int64
-	CacheHitRate    float64
-	Buckets         []ChartBucket
-	Models          []ModelSummary
-	RecentEvents    []EventRecord
+	PeriodUSD        float64
+	PeriodRequests   int64
+	AvgTokensPerReq  int64
+	CacheHitRate     float64
+	AvgOutputTPS     float64
+	SpeedSampleCount int64
+	Buckets          []ChartBucket
+	Models           []ModelSummary
+	EffortModels     []ModelSummary
+	RecentEvents     []EventRecord
 }
 
 type cachedUsageEvent struct {
@@ -87,12 +102,15 @@ type cachedUsageEvent struct {
 	AccountID        string
 	AccountEmail     string
 	Model            string
+	ThinkingEffort   string
 	InputTokens      int64
 	CachedTokens     int64
 	CacheWriteTokens int64
 	OutputTokens     int64
 	TotalTokens      int64
 	EstimatedUSD     float64
+	StreamDur        float32
+	TTFT             float32
 	DBFile           string
 	GenIdx           int
 	HasGenIdx        bool
@@ -223,25 +241,47 @@ func LoadSummary(ctx context.Context, period int, accountFilter string) Summary 
 	return out
 }
 
+var usageDataDirNames = []string{"antigravity", "antigravity-cli"}
+
+func discoverUsageDBFiles() ([]string, []string) {
+	geminiDir := config.GeminiDir()
+	var paths []string
+	var bases []string
+	for _, dirName := range usageDataDirNames {
+		convDir := filepath.Join(geminiDir, dirName, "conversations")
+		if entries, err := os.ReadDir(convDir); err == nil {
+			for _, ent := range entries {
+				name := ent.Name()
+				if ent.IsDir() || !strings.HasSuffix(name, ".db") {
+					continue
+				}
+				paths = append(paths, filepath.Join(convDir, name))
+				bases = append(bases, name)
+			}
+		}
+		archivePath := filepath.Join(geminiDir, dirName, "token_usage_archive.db")
+		if st, err := os.Stat(archivePath); err == nil && st.Mode().IsRegular() {
+			paths = append(paths, archivePath)
+			bases = append(bases, "token_usage_archive.db")
+		}
+	}
+	return paths, bases
+}
+
 func scanConversationDirSig() (uint64, int) {
-	convDir := filepath.Join(config.GeminiDir(), "antigravity", "conversations")
-	entries, err := os.ReadDir(convDir)
-	if err != nil {
+	paths, _ := discoverUsageDBFiles()
+	if len(paths) == 0 {
 		return 0, 0
 	}
 	h := fnv.New64a()
 	count := 0
-	for _, ent := range entries {
-		name := ent.Name()
-		if ent.IsDir() || !strings.HasSuffix(name, ".db") {
-			continue
-		}
-		sig := fileStatSig(filepath.Join(convDir, name))
+	for _, fullPath := range paths {
+		sig := fileStatSig(fullPath)
 		if sig == "" {
 			continue
 		}
 		count++
-		_, _ = h.Write([]byte(name))
+		_, _ = h.Write([]byte(fullPath))
 		_, _ = h.Write([]byte{'|'})
 		_, _ = h.Write([]byte(sig))
 		_, _ = h.Write([]byte{'\n'})
@@ -405,20 +445,27 @@ func loadLedgerCached(ctx context.Context) ([]cachedUsageEvent, map[string]bool,
 			continue
 		}
 		var ev struct {
-			Model            string  `json:"model"`
-			AccountID        string  `json:"account_id"`
-			AccountEmail     string  `json:"account_email"`
-			InputTokens      int64   `json:"input_tokens"`
-			CachedTokens     int64   `json:"cached_tokens"`
-			CacheWriteTokens int64   `json:"cache_write_tokens"`
-			OutputTokens     int64   `json:"output_tokens"`
-			TotalTokens      int64   `json:"total_tokens"`
-			EstimatedUSD     float64 `json:"estimated_usd"`
-			DBFile           string  `json:"db_file"`
-			GenerationIndex  *int    `json:"generation_index"`
+			Model            string   `json:"model"`
+			ThinkingEffort   string   `json:"thinking_effort"`
+			AccountID        string   `json:"account_id"`
+			AccountEmail     string   `json:"account_email"`
+			InputTokens      int64    `json:"input_tokens"`
+			CachedTokens     int64    `json:"cached_tokens"`
+			CacheWriteTokens int64    `json:"cache_write_tokens"`
+			OutputTokens     int64    `json:"output_tokens"`
+			TotalTokens      int64    `json:"total_tokens"`
+			EstimatedUSD     float64  `json:"estimated_usd"`
+			StreamDur        *float64 `json:"streaming_duration_seconds"`
+			TTFT             *float64 `json:"ttft_seconds"`
+			DBFile           string   `json:"db_file"`
+			GenerationIndex  *int     `json:"generation_index"`
 		}
 		if json.Unmarshal([]byte(payloadStr), &ev) != nil {
 			continue
+		}
+		rawModelForEffort := ev.Model
+		if rawModelForEffort == "" {
+			rawModelForEffort = model
 		}
 		if model == "" {
 			model = ev.Model
@@ -427,6 +474,10 @@ func loadLedgerCached(ctx context.Context) ([]cachedUsageEvent, map[string]bool,
 			model = slug
 		} else if model == "" {
 			model = "unknown"
+		}
+		effort := normalizeThinkingEffortLabel(ev.ThinkingEffort)
+		if effort == "" {
+			effort = extractThinkingEffortFromRaw(rawModelForEffort)
 		}
 		if acctID == "" {
 			acctID = ev.AccountID
@@ -454,17 +505,28 @@ func loadLedgerCached(ctx context.Context) ([]cachedUsageEvent, map[string]bool,
 			}
 		}
 
+		var streamDur, ttft float32
+		if ev.StreamDur != nil && *ev.StreamDur > 0 && *ev.StreamDur < 36000 {
+			streamDur = float32(*ev.StreamDur)
+		}
+		if ev.TTFT != nil && *ev.TTFT >= 0 && *ev.TTFT < 36000 {
+			ttft = float32(*ev.TTFT)
+		}
+
 		item := cachedUsageEvent{
 			Timestamp:        ts,
 			AccountID:        internLocked(acctID),
 			AccountEmail:     internLocked(email),
 			Model:            internLocked(model),
+			ThinkingEffort:   internLocked(effort),
 			InputTokens:      ev.InputTokens,
 			CachedTokens:     ev.CachedTokens,
 			CacheWriteTokens: ev.CacheWriteTokens,
 			OutputTokens:     ev.OutputTokens,
 			TotalTokens:      ev.TotalTokens,
 			EstimatedUSD:     evUSD,
+			StreamDur:        streamDur,
+			TTFT:             ttft,
 			DBFile:           internLocked(dbBase),
 		}
 		if ev.GenerationIndex != nil {
@@ -490,9 +552,8 @@ func loadLedgerCached(ctx context.Context) ([]cachedUsageEvent, map[string]bool,
 }
 
 func scanConversationDBsCached(ctx context.Context, curLedgerSig string, lDBKeys, lTriplets map[string]bool) []cachedUsageEvent {
-	convDir := filepath.Join(config.GeminiDir(), "antigravity", "conversations")
-	entries, err := os.ReadDir(convDir)
-	if err != nil {
+	paths, bases := discoverUsageDBFiles()
+	if len(paths) == 0 {
 		return nil
 	}
 
@@ -503,17 +564,13 @@ func scanConversationDBsCached(ctx context.Context, curLedgerSig string, lDBKeys
 	}
 	cacheMu.Unlock()
 
-	seen := make(map[string]struct{}, len(entries))
+	seen := make(map[string]struct{}, len(paths))
 	var out []cachedUsageEvent
-	for _, ent := range entries {
+	for i, fullPath := range paths {
 		if ctx.Err() != nil {
 			break
 		}
-		name := ent.Name()
-		if ent.IsDir() || !strings.HasSuffix(name, ".db") {
-			continue
-		}
-		fullPath := filepath.Join(convDir, name)
+		name := bases[i]
 		sig := fileStatSig(fullPath)
 		if sig == "" {
 			continue
@@ -541,6 +598,7 @@ func scanConversationDBsCached(ctx context.Context, curLedgerSig string, lDBKeys
 					continue
 				}
 				ev.Model = internLocked(ev.Model)
+				ev.ThinkingEffort = internLocked(ev.ThinkingEffort)
 				ev.DBFile = internLocked(ev.DBFile)
 				unmerged = append(unmerged, ev)
 			}
@@ -677,19 +735,31 @@ func scanSingleConversationDB(ctx context.Context, dbPath, dbFile string) []cach
 				rawModel = "gemini-4-hydrogen"
 			}
 		}
+		effort := extractThinkingEffortFromRaw(g.ModelDisplayName, g.ResponseModel, g.PlannerModelName)
 		model := hud.NormalizeModelSlug(rawModel)
 		if model == "" {
 			model = "unknown"
 		}
 
+		var streamDur, ttft float32
+		if g.StreamingDurationSeconds != nil && *g.StreamingDurationSeconds > 0 && *g.StreamingDurationSeconds < 36000 {
+			streamDur = float32(*g.StreamingDurationSeconds)
+		}
+		if g.TimeToFirstTokenSeconds != nil && *g.TimeToFirstTokenSeconds >= 0 && *g.TimeToFirstTokenSeconds < 36000 {
+			ttft = float32(*g.TimeToFirstTokenSeconds)
+		}
+
 		events = append(events, cachedUsageEvent{
 			Timestamp:        ts,
 			Model:            model,
+			ThinkingEffort:   effort,
 			InputTokens:      g.RawInputTokens,
 			CachedTokens:     g.CachedReadTokens,
 			CacheWriteTokens: g.CacheWriteTokens,
 			OutputTokens:     g.OutputTokens,
 			TotalTokens:      totalTok,
+			StreamDur:        streamDur,
+			TTFT:             ttft,
 			DBFile:           dbFile,
 			GenIdx:           genIdx,
 			HasGenIdx:        true,
@@ -725,8 +795,11 @@ func aggregateSummary(events []cachedUsageEvent, period int, accountFilter strin
 
 	todayByModel := map[string]*ModelSummary{}
 	periodByModel := map[string]*ModelSummary{}
+	periodByEffort := map[string]*ModelSummary{}
 	dailyBuckets := map[string]int64{}
 	var todayFilteredHourly [24]int64
+	var speedOutTok, speedSampleCount int64
+	var speedDurSec float64
 
 	for _, ev := range events {
 		out.TotalTokens += ev.TotalTokens
@@ -787,31 +860,66 @@ func aggregateSummary(events []cachedUsageEvent, period int, accountFilter strin
 		pm.EstimatedUSD += ev.EstimatedUSD
 		pm.RequestCount++
 
+		eff := ev.ThinkingEffort
+		effKey := ev.Model + "|" + eff
+		em := periodByEffort[effKey]
+		if em == nil {
+			em = &ModelSummary{Model: ev.Model, Effort: eff}
+			periodByEffort[effKey] = em
+		}
+		em.TotalTokens += ev.TotalTokens
+		em.EstimatedUSD += ev.EstimatedUSD
+		em.RequestCount++
+
+		if ev.OutputTokens >= 10 && ev.StreamDur >= 0.1 {
+			dur := float64(ev.StreamDur)
+			speedOutTok += ev.OutputTokens
+			speedDurSec += dur
+			speedSampleCount++
+
+			pm.speedOutTok += ev.OutputTokens
+			pm.speedDurSec += dur
+			pm.SpeedSampleCount++
+
+			em.speedOutTok += ev.OutputTokens
+			em.speedDurSec += dur
+			em.SpeedSampleCount++
+		}
+
 		if period != 0 {
 			dayKey := time.Unix(ev.Timestamp, 0).In(loc).Format("01-02")
 			dailyBuckets[dayKey] += ev.TotalTokens
 		}
 		if len(out.RecentEvents) < 80 {
 			out.RecentEvents = append(out.RecentEvents, EventRecord{
-				Timestamp:    ev.Timestamp,
-				Model:        ev.Model,
-				InputTokens:  ev.InputTokens,
-				CachedTokens: ev.CachedTokens,
-				OutputTokens: ev.OutputTokens,
-				TotalTokens:  ev.TotalTokens,
-				EstimatedUSD: ev.EstimatedUSD,
+				Timestamp:        ev.Timestamp,
+				Model:            ev.Model,
+				Effort:           eff,
+				InputTokens:      ev.InputTokens,
+				CachedTokens:     ev.CachedTokens,
+				CacheWriteTokens: ev.CacheWriteTokens,
+				OutputTokens:     ev.OutputTokens,
+				TotalTokens:      ev.TotalTokens,
+				EstimatedUSD:     ev.EstimatedUSD,
+				StreamDur:        ev.StreamDur,
+				TTFT:             ev.TTFT,
 			})
 		}
 	}
 
 	out.TodayModels = sortModels(todayByModel)
 	out.Models = sortModels(periodByModel)
+	out.EffortModels = sortModels(periodByEffort)
 	if out.PeriodRequests > 0 {
 		out.AvgTokensPerReq = out.PeriodTokens / out.PeriodRequests
 	}
 	denom := out.PeriodInput + out.PeriodCacheWrite + out.PeriodCached
 	if denom > 0 {
 		out.CacheHitRate = float64(out.PeriodCached) * 100 / float64(denom)
+	}
+	if speedSampleCount > 0 && speedDurSec > 0 {
+		out.SpeedSampleCount = speedSampleCount
+		out.AvgOutputTPS = float64(int64((float64(speedOutTok)/speedDurSec)*10+0.5)) / 10
 	}
 
 	if period == 0 {
@@ -1049,12 +1157,153 @@ func ExportJSON(s Summary) (string, error) {
 func sortModels(m map[string]*ModelSummary) []ModelSummary {
 	res := make([]ModelSummary, 0, len(m))
 	for _, v := range m {
-		res = append(res, *v)
+		item := *v
+		if item.SpeedSampleCount > 0 && item.speedDurSec > 0 {
+			item.AvgOutputTPS = float64(int64((float64(item.speedOutTok)/item.speedDurSec)*10+0.5)) / 10
+		}
+		res = append(res, item)
 	}
 	sort.Slice(res, func(i, j int) bool {
 		return res[i].TotalTokens > res[j].TotalTokens
 	})
 	return res
+}
+
+var effortRe = regexp.MustCompile(`(?i)(?:^|[\s(\-_/])(extra[\s_-]*high|xhigh|high|medium|low)(?:$|[\s)\-_])`)
+
+func normalizeThinkingEffortLabel(raw string) string {
+	low := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case low == "":
+		return ""
+	case strings.Contains(low, "extra") || strings.Contains(low, "xhigh"):
+		return "Extra High"
+	case low == "high" || strings.HasSuffix(low, "-high"):
+		return "High"
+	case low == "medium" || strings.HasSuffix(low, "-medium"):
+		return "Medium"
+	case low == "low" || strings.HasSuffix(low, "-low"):
+		return "Low"
+	}
+	return ""
+}
+
+func extractThinkingEffortFromRaw(candidates ...string) string {
+	for _, c := range candidates {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		if norm := normalizeThinkingEffortLabel(c); norm != "" {
+			return norm
+		}
+		if m := effortRe.FindStringSubmatch(c); len(m) >= 2 {
+			if norm := normalizeThinkingEffortLabel(m[1]); norm != "" {
+				return norm
+			}
+		}
+	}
+	return ""
+}
+
+// ExportCSV writes all filtered usage events for the selected period/account to %APPDATA%\GravityBox\reports\ as UTF-8 BOM CSV.
+func ExportCSV(ctx context.Context, period int, accountFilter string) (string, int, error) {
+	hud.LoadPricingOverrides(config.StateDir())
+	refreshAccountLookup()
+	refreshObservations()
+
+	allEvents := loadMergedEvents(ctx)
+	filtered := filterEventsByPeriodAndAccount(allEvents, period, accountFilter)
+	dir := filepath.Join(config.StateDir(), "reports")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", 0, err
+	}
+	path := filepath.Join(dir, fmt.Sprintf("usage-events-%s.csv", time.Now().Format("20060102-150405")))
+
+	var buf bytes.Buffer
+	buf.Write([]byte{0xEF, 0xBB, 0xBF}) // UTF-8 BOM for Excel compatibility
+	w := csv.NewWriter(&buf)
+	_ = w.Write([]string{
+		"时间戳", "时间", "账号", "模型", "思考档位",
+		"输入Tokens", "缓存读取Tokens", "缓存写入Tokens", "输出Tokens", "总Tokens",
+		"估算花费(USD)", "输出速度(tok/s)", "TTFT(s)", "会话来源",
+	})
+	for _, ev := range filtered {
+		tsStr := ""
+		if ev.Timestamp > 0 {
+			tsStr = time.Unix(ev.Timestamp, 0).Local().Format("2006-01-02 15:04:05")
+		}
+		tpsStr := ""
+		if ev.OutputTokens >= 10 && ev.StreamDur >= 0.1 {
+			tpsStr = fmt.Sprintf("%.1f", float64(ev.OutputTokens)/float64(ev.StreamDur))
+		}
+		ttftStr := ""
+		if ev.TTFT > 0 {
+			ttftStr = fmt.Sprintf("%.2f", ev.TTFT)
+		}
+		_ = w.Write([]string{
+			strconv.FormatInt(ev.Timestamp, 10),
+			tsStr,
+			ev.AccountEmail,
+			ev.Model,
+			ev.ThinkingEffort,
+			strconv.FormatInt(ev.InputTokens, 10),
+			strconv.FormatInt(ev.CachedTokens, 10),
+			strconv.FormatInt(ev.CacheWriteTokens, 10),
+			strconv.FormatInt(ev.OutputTokens, 10),
+			strconv.FormatInt(ev.TotalTokens, 10),
+			fmt.Sprintf("%.6f", ev.EstimatedUSD),
+			tpsStr,
+			ttftStr,
+			ev.DBFile,
+		})
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		return "", 0, err
+	}
+	return path, len(filtered), os.WriteFile(path, buf.Bytes(), 0o600)
+}
+
+func filterEventsByPeriodAndAccount(events []cachedUsageEvent, period int, accountFilter string) []cachedUsageEvent {
+	now := time.Now()
+	loc := now.Location()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).Unix()
+	var periodStart int64
+	switch period {
+	case 0:
+		periodStart = dayStart
+	case 1:
+		periodStart = time.Date(now.Year(), now.Month(), now.Day()-6, 0, 0, 0, 0, loc).Unix()
+	case 2:
+		periodStart = time.Date(now.Year(), now.Month(), now.Day()-29, 0, 0, 0, 0, loc).Unix()
+	default:
+		periodStart = 0
+	}
+	filterLow := strings.ToLower(strings.TrimSpace(accountFilter))
+	filterID := ""
+	if filterLow != "" && filterLow != "all" {
+		cacheMu.Lock()
+		filterID = acctIDByEmail[filterLow]
+		cacheMu.Unlock()
+	}
+
+	out := make([]cachedUsageEvent, 0, len(events))
+	for _, ev := range events {
+		if ev.Timestamp < periodStart {
+			continue
+		}
+		if filterLow != "" && filterLow != "all" {
+			matched := strings.EqualFold(ev.AccountEmail, accountFilter) ||
+				strings.EqualFold(ev.AccountID, accountFilter) ||
+				(filterID != "" && strings.EqualFold(ev.AccountID, filterID))
+			if !matched {
+				continue
+			}
+		}
+		out = append(out, ev)
+	}
+	return out
 }
 
 func toInt(v any) int {

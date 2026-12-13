@@ -884,6 +884,60 @@
   font-weight: 600 !important;
 }
 
+#ag-turn-metrics-tooltip .ag-tmt-models {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--ag-tmt-hairline);
+}
+
+#ag-turn-metrics-tooltip .ag-tmt-sec-lbl {
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  color: var(--ag-tmt-ink-3) !important;
+  letter-spacing: 0.01em;
+}
+
+#ag-turn-metrics-tooltip .ag-tmt-m-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#ag-turn-metrics-tooltip .ag-tmt-m-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#ag-turn-metrics-tooltip .ag-tmt-m-name {
+  font-size: 11.5px !important;
+  font-weight: 550 !important;
+  color: var(--ag-tmt-ink) !important;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#ag-turn-metrics-tooltip .ag-tmt-m-steps {
+  font-family: var(--font-mono, inherit) !important;
+  font-size: 10.5px !important;
+  color: var(--ag-tmt-ink-3) !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+#ag-turn-metrics-tooltip .ag-tmt-m-stats {
+  font-family: var(--font-mono, inherit) !important;
+  font-size: 11px !important;
+  color: var(--ag-tmt-ink-2) !important;
+  line-height: 1.4 !important;
+}
+
 :is(html[data-ag-theme-mode="dark"] body, html:not([data-ag-force-mode="light"]) body.dark) #ag-turn-metrics-tooltip {
   --ag-tmt-bg: #232323;
   --ag-tmt-border: rgba(255, 255, 255, 0.11);

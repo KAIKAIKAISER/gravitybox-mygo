@@ -607,8 +607,8 @@ func (e *MetricsEngine) ParseConversationCodexMetrics(ctx context.Context, casca
 		contextLimitTokens = 256000
 	}
 
-	const minStreamDurSec = 0.12
-	const maxSanityStreamTps = 3000.0
+	const minStreamDurSec = 0.5
+	const maxSanityStreamTps = 1000.0
 	streamTps := 0.0
 	if last.Stream >= minStreamDurSec {
 		streamTps = float64(last.OutTok) / last.Stream

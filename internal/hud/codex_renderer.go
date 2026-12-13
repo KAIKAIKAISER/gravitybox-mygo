@@ -9,37 +9,58 @@ import (
 	"strings"
 )
 
+// CodexTurnModelBreakdown holds per-model usage stats inside a multi-model turn.
+type CodexTurnModelBreakdown struct {
+	Model      string  `json:"model"`
+	Steps      int     `json:"steps"`
+	InTok      int64   `json:"inTok"`
+	CacheWrite int64   `json:"cacheWrite"`
+	CacheRead  int64   `json:"cacheRead"`
+	PromptTok  int64   `json:"promptTok"`
+	PromptStr  string  `json:"promptStr"`
+	OutTok     int64   `json:"outTok"`
+	OutStr     string  `json:"outStr"`
+	ThinkTok   int64   `json:"thinkTok"`
+	RespTok    int64   `json:"respTok"`
+	CacheRate  string  `json:"cacheRate"`
+	StreamDur  float64 `json:"streamDur"`
+	TotDur     float64 `json:"totDur"`
+	Tps        int64   `json:"tps"`
+	E2eTps     float64 `json:"e2eTps"`
+}
+
 // CodexTurnSummary mirrors buildTurnSummaries output in core/daemon/telemetry-renderer.mjs.
 type CodexTurnSummary struct {
-	TurnIndex    int     `json:"turnIndex"`
-	StartStepIdx int     `json:"startStepIdx"`
-	EndStepIdx   int     `json:"endStepIdx"`
-	MinGenIdx    int     `json:"minGenIdx"`
-	MaxGenIdx    int     `json:"maxGenIdx"`
-	Steps        int     `json:"steps"`
-	Model        string  `json:"model"`
-	LastCtx      int64   `json:"lastCtx"`
-	CtxStr       string  `json:"ctxStr"`
-	PromptTok    int64   `json:"promptTok"`
-	PromptStr    string  `json:"promptStr"`
-	OutTok       int64   `json:"outTok"`
-	OutStr       string  `json:"outStr"`
-	InTok        int64   `json:"inTok"`
-	CacheWrite   int64   `json:"cacheWrite"`
-	CacheRead    int64   `json:"cacheRead"`
-	ThinkTok     int64   `json:"thinkTok"`
-	RespTok      int64   `json:"respTok"`
-	StreamDur    float64 `json:"streamDur"`
-	TotDur       float64 `json:"totDur"`
-	Tps          int64   `json:"tps"`
-	E2eTps       float64 `json:"e2eTps"`
-	ContextLimit int64   `json:"contextLimit"`
-	LimitStr     string  `json:"limitStr"`
-	CtxPct       int     `json:"ctxPct"`
-	CacheRate    string  `json:"cacheRate"`
-	BadgeText    string  `json:"badgeText"`
-	BadgeHTML    string  `json:"badgeHtml"`
-	BadgeTitle   string  `json:"badgeTitle"`
+	TurnIndex    int                       `json:"turnIndex"`
+	StartStepIdx int                       `json:"startStepIdx"`
+	EndStepIdx   int                       `json:"endStepIdx"`
+	MinGenIdx    int                       `json:"minGenIdx"`
+	MaxGenIdx    int                       `json:"maxGenIdx"`
+	Steps        int                       `json:"steps"`
+	Model        string                    `json:"model"`
+	LastCtx      int64                     `json:"lastCtx"`
+	CtxStr       string                    `json:"ctxStr"`
+	PromptTok    int64                     `json:"promptTok"`
+	PromptStr    string                    `json:"promptStr"`
+	OutTok       int64                     `json:"outTok"`
+	OutStr       string                    `json:"outStr"`
+	InTok        int64                     `json:"inTok"`
+	CacheWrite   int64                     `json:"cacheWrite"`
+	CacheRead    int64                     `json:"cacheRead"`
+	ThinkTok     int64                     `json:"thinkTok"`
+	RespTok      int64                     `json:"respTok"`
+	StreamDur    float64                   `json:"streamDur"`
+	TotDur       float64                   `json:"totDur"`
+	Tps          int64                     `json:"tps"`
+	E2eTps       float64                   `json:"e2eTps"`
+	ContextLimit int64                     `json:"contextLimit"`
+	LimitStr     string                    `json:"limitStr"`
+	CtxPct       int                       `json:"ctxPct"`
+	CacheRate    string                    `json:"cacheRate"`
+	BadgeText    string                    `json:"badgeText"`
+	BadgeHTML    string                    `json:"badgeHtml"`
+	BadgeTitle   string                    `json:"badgeTitle"`
+	ByModel      []CodexTurnModelBreakdown `json:"byModel,omitempty"`
 }
 
 var orchestratorModelRe = regexp.MustCompile(`(?i)^Orchestrator\b`)
@@ -537,10 +558,14 @@ func FormatTurnModelName(gens []CodexGenItem) string {
 	if orchestratorModelRe.MatchString(first) {
 		last = strings.TrimSpace(orchestratorSuffixRe.ReplaceAllString(last, ""))
 	}
-	if last != "" && last != first {
-		return first + " → " + last
+	extra := ""
+	if len(models) > 2 {
+		extra = fmt.Sprintf(" (+%d)", len(models)-2)
 	}
-	return first
+	if last != "" && last != first {
+		return first + " → " + last + extra
+	}
+	return first + extra
 }
 
 // BuildCodexTurnSummaries groups valid generations by user step buckets identically to buildTurnSummaries.
@@ -585,9 +610,24 @@ func BuildCodexTurnSummaries(valid []CodexGenItem, userStepIdxs []int, manualLim
 	}
 	sort.Ints(keys)
 
-	const minStreamDurSec = 0.12
-	const maxSanityStreamTps = 3000.0
+	const minStreamDurSec = 0.5
+	const maxSanityStreamTps = 1000.0
 	turns := make([]CodexTurnSummary, 0, len(keys))
+
+	type modelBucket struct {
+		model          string
+		steps          int
+		inTok          int64
+		cacheWrite     int64
+		cacheRead      int64
+		outTok         int64
+		thinkTok       int64
+		respTok        int64
+		stream         float64
+		totDur         float64
+		validStreamOut int64
+		validStreamDur float64
+	}
 
 	for _, k := range keys {
 		gens := buckets[k]
@@ -603,9 +643,11 @@ func BuildCodexTurnSummaries(valid []CodexGenItem, userStepIdxs []int, manualLim
 			endStepIdx = userStepIdxs[k+1] - 1
 		}
 
-		var inTokSum, cacheWriteSum, cacheReadSum, outTokSum, thinkTokSum, respTokSum int64
-		var streamSum, totDurSum float64
+		var inTokSum, cacheWriteSum, cacheReadSum, outTokSum, thinkTokSum, respTokSum, validStreamOutSum int64
+		var streamSum, totDurSum, validStreamDurSum float64
 		var nativeMaxCtx int64
+		modelOrder := make([]string, 0, 4)
+		modelBuckets := make(map[string]*modelBucket)
 		for _, g := range gens {
 			inTokSum += g.InTok
 			cacheWriteSum += g.CacheWrite
@@ -615,8 +657,80 @@ func BuildCodexTurnSummaries(valid []CodexGenItem, userStepIdxs []int, manualLim
 			respTokSum += g.RespTok
 			streamSum += g.Stream
 			totDurSum += g.TotDur
+			isValidStream := g.Stream >= minStreamDurSec && g.OutTok > 0 && (float64(g.OutTok)/g.Stream) <= maxSanityStreamTps
+			if isValidStream {
+				validStreamOutSum += g.OutTok
+				validStreamDurSum += g.Stream
+			}
 			if g.MaxCtx > 0 {
 				nativeMaxCtx = g.MaxCtx
+			}
+			mKey := strings.TrimSpace(g.ModelName)
+			if mKey == "" {
+				mKey = "Unknown Model"
+			}
+			mb := modelBuckets[mKey]
+			if mb == nil {
+				mb = &modelBucket{model: mKey}
+				modelBuckets[mKey] = mb
+				modelOrder = append(modelOrder, mKey)
+			}
+			mb.steps++
+			mb.inTok += g.InTok
+			mb.cacheWrite += g.CacheWrite
+			mb.cacheRead += g.CacheRead
+			mb.outTok += g.OutTok
+			mb.thinkTok += g.ThinkTok
+			mb.respTok += g.RespTok
+			mb.stream += g.Stream
+			mb.totDur += g.TotDur
+			if isValidStream {
+				mb.validStreamOut += g.OutTok
+				mb.validStreamDur += g.Stream
+			}
+		}
+
+		var byModel []CodexTurnModelBreakdown
+		if len(modelOrder) >= 2 {
+			byModel = make([]CodexTurnModelBreakdown, 0, len(modelOrder))
+			for _, mKey := range modelOrder {
+				mb := modelBuckets[mKey]
+				mPromptTok := mb.inTok + mb.cacheWrite + mb.cacheRead
+				mStreamTps := 0.0
+				if mb.validStreamDur >= minStreamDurSec {
+					mStreamTps = float64(mb.validStreamOut) / mb.validStreamDur
+				}
+				mE2eTps := 0.0
+				if mb.totDur > 0 {
+					mE2eTps = float64(mb.outTok) / mb.totDur
+				}
+				mRawTps := mE2eTps
+				if mStreamTps > 0 && mStreamTps <= maxSanityStreamTps {
+					mRawTps = mStreamTps
+				}
+				mTps := int64(math.Round(mRawTps))
+				mCacheRate := "0.0%"
+				if mPromptTok > 0 {
+					mCacheRate = fmt.Sprintf("%.1f%%", (float64(mb.cacheRead)/float64(mPromptTok))*100)
+				}
+				byModel = append(byModel, CodexTurnModelBreakdown{
+					Model:      mb.model,
+					Steps:      mb.steps,
+					InTok:      mb.inTok,
+					CacheWrite: mb.cacheWrite,
+					CacheRead:  mb.cacheRead,
+					PromptTok:  mPromptTok,
+					PromptStr:  CodexFmtTok(mPromptTok),
+					OutTok:     mb.outTok,
+					OutStr:     CodexFmtTok(mb.outTok),
+					ThinkTok:   mb.thinkTok,
+					RespTok:    mb.respTok,
+					CacheRate:  mCacheRate,
+					StreamDur:  math.Round(mb.stream*10) / 10,
+					TotDur:     math.Round(mb.totDur*10) / 10,
+					Tps:        mTps,
+					E2eTps:     math.Round(mE2eTps*10) / 10,
+				})
 			}
 		}
 
@@ -634,8 +748,8 @@ func BuildCodexTurnSummaries(valid []CodexGenItem, userStepIdxs []int, manualLim
 		}
 
 		streamTps := 0.0
-		if streamSum >= minStreamDurSec {
-			streamTps = float64(outTokSum) / streamSum
+		if validStreamDurSum >= minStreamDurSec {
+			streamTps = float64(validStreamOutSum) / validStreamDurSum
 		}
 		e2eTps := 0.0
 		if totDurSum > 0 {
@@ -713,6 +827,7 @@ func BuildCodexTurnSummaries(valid []CodexGenItem, userStepIdxs []int, manualLim
 			BadgeText:    strings.Join(badgeParts, " · "),
 			BadgeHTML:    badgeHTML,
 			BadgeTitle:   badgeTitle,
+			ByModel:      byModel,
 		})
 	}
 	return turns

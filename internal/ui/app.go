@@ -34,7 +34,7 @@ import (
 	"gravitybox-mygo/resources"
 )
 
-const appVersion = "1.2.17"
+const appVersion = "1.3.0"
 
 var (
 	svgOverview    = mygoui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`))
@@ -54,6 +54,9 @@ var (
 	svgChevronUp   = mygoui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>`))
 	svgChevronDown = mygoui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`))
 	svgPalette     = mygoui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>`))
+	svgSparkles    = mygoui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg>`))
+	svgEye         = mygoui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`))
+	svgEyeOff      = mygoui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`))
 	svgGemini      = mygoui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c.4 4.9 4.1 8.6 9 9-4.9.4-8.6 4.1-9 9-.4-4.9-4.1-8.6-9-9 4.9-.4 8.6-4.1 9-9Z"/></svg>`))
 	svgClaude      = mygoui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="3" x2="12" y2="21"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/><line x1="18.4" y1="5.6" x2="5.6" y2="18.4"/></svg>`))
 	svgOpenAI      = mygoui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>`))
@@ -70,6 +73,7 @@ var navItems = []navItem{
 	{id: "overview", key: "nav.overview", fallback: "总览", icon: svgOverview},
 	{id: "accounts", key: "nav.accounts", fallback: "账号", icon: svgAccounts},
 	{id: "usage", key: "nav.usage", fallback: "用量", icon: svgUsage},
+	{id: "insights", key: "nav.insights", fallback: "洞察", icon: svgSparkles},
 	{id: "localization", key: "nav.localization", fallback: "深度汉化", icon: svgLocale},
 	{id: "settings", key: "nav.settings", fallback: "设置", icon: svgSettings},
 	{id: "about", key: "nav.about", fallback: "关于", icon: svgAbout},
@@ -101,6 +105,9 @@ type App struct {
 	selectedCtxLimit    string
 	usagePeriod         int    // 0: 今日, 1: 近 7 天, 2: 近 30 天, 3: 全部
 	usageAcctFilter     string // "全部账号" or email
+	usageGroupMode      int    // 0: 按模型, 1: 按档位
+	insightsRangeIdx    int    // 0: 近 7 天, 1: 近 30 天, 2: 全部
+	privacyMask         bool   // 隐私脱敏开关 (Ctrl+Shift+M)
 
 	// Collapse state on Accounts page
 	allCollapsed      bool
@@ -127,6 +134,7 @@ type App struct {
 	liveQuota          quota.LiveStatus
 	usageSummary       usage.Summary
 	popoverUsage       usage.Summary
+	insightsReport     usage.InsightsReport
 	currentAccountID   string
 	savedAccounts      []accounts.SavedAccount
 	lastProbeAt        time.Time
@@ -155,8 +163,13 @@ type App struct {
 	pricingEntries       []usage.PriceEntry
 	showEventsModal      bool
 	showStorageModal     bool
-	showScanModal        bool
-	scanResult           asar.ScanResult
+	showScanModal         bool
+	scanResult            asar.ScanResult
+	showThirdPartyModal   bool
+	thirdPartyScan        accounts.LocalScanResult
+	showBackupExportModal bool
+	backupSelection       map[string]bool
+	backupNotice          string
 }
 
 	// Run initializes and runs the GravityBox application.
@@ -195,6 +208,7 @@ func Run() error {
 		selectedCtxLimit:     ctxLimitLabel(cfg.ManualContextLimit),
 		usageAcctFilter:      "全部账号",
 		collapsedAccounts:    make(map[string]bool),
+		backupSelection:      make(map[string]bool),
 		controller:           ctrl,
 		hudBridge:            hudBridge,
 		modelBmps:            make(map[string]*mygoui.Bitmap),
@@ -408,6 +422,8 @@ func (a *App) refreshAsync() {
 
 		var packInfo asar.ZhPackInfo
 		var uSum, popSum usage.Summary
+		var insRep usage.InsightsReport
+		var loadInsightsNow bool
 		var curID string
 		var savedList []accounts.SavedAccount
 		var items []maintenance.CacheItem
@@ -426,6 +442,16 @@ func (a *App) refreshAsync() {
 			popSum = uSum
 			if a.popoverPeriod != a.usagePeriod || acctFilter != "all" {
 				popSum = usage.LoadSummary(uCtx, a.popoverPeriod, "all")
+			}
+			if a.activeNav == "insights" {
+				loadInsightsNow = true
+				rKey := "all"
+				if a.insightsRangeIdx == 0 {
+					rKey = "7d"
+				} else if a.insightsRangeIdx == 1 {
+					rKey = "30d"
+				}
+				insRep = usage.LoadInsights(uCtx, rKey, acctFilter)
 			}
 			uCancel()
 
@@ -455,6 +481,9 @@ func (a *App) refreshAsync() {
 				a.zhPackInfo = packInfo
 				a.usageSummary = uSum
 				a.popoverUsage = popSum
+				if loadInsightsNow {
+					a.insightsReport = insRep
+				}
 				a.currentAccountID = curID
 				a.savedAccounts = savedList
 				if scannedCaches {
@@ -688,7 +717,7 @@ func (a *App) snapshotCurrentAccountAsync() {
 			if err != nil {
 				a.accountNotice = err.Error()
 			} else {
-				a.accountNotice = fmt.Sprintf("✓ 已保存当前账号 %s（含登录凭据快照）", email)
+				a.accountNotice = fmt.Sprintf("✓ 已保存当前账号 %s（含登录凭据快照）", a.maskEmail(email))
 			}
 			a.invalidateVisible()
 		})
@@ -700,7 +729,7 @@ func (a *App) switchAccountAsync(email string) {
 	if !a.acctBusy.CompareAndSwap(false, true) {
 		return
 	}
-	a.accountNotice = fmt.Sprintf("正在切换至 %s…", email)
+	a.accountNotice = fmt.Sprintf("正在切换至 %s…", a.maskEmail(email))
 	a.invalidateVisible()
 	go func() {
 		defer a.acctBusy.Store(false)
@@ -711,12 +740,79 @@ func (a *App) switchAccountAsync(email string) {
 			if err != nil {
 				a.accountNotice = fmt.Sprintf("切换失败: %v", err)
 			} else {
-				a.accountNotice = fmt.Sprintf("已切换至 %s", email)
+				a.accountNotice = fmt.Sprintf("已切换至 %s", a.maskEmail(email))
 			}
 			a.invalidateVisible()
 		})
 		a.refreshAsync()
 	}()
+}
+
+func (a *App) scanThirdPartyAccountsAsync(dryRun bool) {
+	if !a.acctBusy.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer a.acctBusy.Store(false)
+		res, err := accounts.ScanAndImportLocalThirdPartyAccounts(dryRun)
+		curID, savedList, _ := accounts.ListSaved()
+		mygo.RunOnMain(func() {
+			a.thirdPartyScan = res
+			if !dryRun {
+				if savedList != nil || curID != "" {
+					a.currentAccountID = curID
+					a.savedAccounts = savedList
+				}
+				if err != nil {
+					a.accountNotice = fmt.Sprintf("扫描导入失败: %v", err)
+				} else {
+					a.accountNotice = fmt.Sprintf("✓ 本地扫描完成：新增 %d 个，更新 %d 个，跳过 %d 项", res.Imported, res.Updated, res.Skipped)
+				}
+				a.showThirdPartyModal = false
+			}
+			a.invalidateVisible()
+		})
+		if !dryRun {
+			a.refreshAsync()
+		}
+	}()
+}
+
+func (a *App) maskEmail(email string) string {
+	email = strings.TrimSpace(email)
+	if !a.privacyMask || email == "" {
+		return email
+	}
+	parts := strings.SplitN(email, "@", 2)
+	local := parts[0]
+	r := []rune(local)
+	maskedLocal := "***"
+	if len(r) > 0 {
+		maskedLocal = string(r[:1]) + "***"
+	}
+	if len(parts) < 2 || parts[1] == "" {
+		return maskedLocal
+	}
+	dom := []rune(parts[1])
+	if len(dom) <= 2 {
+		return maskedLocal + "@***"
+	}
+	return maskedLocal + "@" + string(dom[:1]) + "***"
+}
+
+func (a *App) maskName(name string) string {
+	name = strings.TrimSpace(name)
+	if !a.privacyMask || name == "" {
+		return name
+	}
+	if strings.Contains(name, "@") {
+		return a.maskEmail(name)
+	}
+	r := []rune(name)
+	if len(r) <= 1 {
+		return "*"
+	}
+	return string(r[:1]) + "***"
 }
 
 func (a *App) checkPricingAsync() {
@@ -844,6 +940,9 @@ func (a *App) popoverView(c *mygoui.Context) {
 	if c.Shortcut(0, mygoui.KeyEscape) {
 		a.popoverWin.Hide()
 	}
+	if c.Shortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeyM) {
+		a.privacyMask = !a.privacyMask
+	}
 	t := c.Theme()
 	bg := a.pageCanvasColor(t)
 	cardBg := mygoui.RGB(255, 255, 255)
@@ -858,6 +957,15 @@ func (a *App) popoverView(c *mygoui.Context) {
 				mygoui.Image(c, a.logoBmp).Size(20, 20).Fit(mygoui.Contain).Radius(5)
 			}
 			mygoui.Text(c, "GravityBox").FontSize(14).Bold().NoWrap().Grow(1)
+			eyeSvg := svgEye
+			eyeTip := "隐藏邮箱隐私 (Ctrl+Shift+M)"
+			if a.privacyMask {
+				eyeSvg = svgEyeOff
+				eyeTip = "显示完整邮箱 (Ctrl+Shift+M)"
+			}
+			if a.svgIconButton(c, eyeSvg, eyeTip, false).Clicked() {
+				a.privacyMask = !a.privacyMask
+			}
 			a.pillBadge(c, a.sidebarStatusText(), mygoui.RGBA(15, 23, 42, 0.06), t.TextMuted)
 		})
 
@@ -895,7 +1003,7 @@ func (a *App) popoverView(c *mygoui.Context) {
 				case 1:
 					if a.liveQuota.Connected {
 						mygoui.Row(c).Gap(6).AlignItems(mygoui.Center).Children(func() {
-							mygoui.Text(c, a.liveQuota.Email).FontSize(12).TextColor(t.TextMuted).NoWrap().Grow(1)
+							mygoui.Text(c, a.maskEmail(a.liveQuota.Email)).FontSize(12).TextColor(t.TextMuted).NoWrap().Grow(1)
 							if a.liveQuota.Tier != "" {
 								a.pillBadge(c, a.liveQuota.Tier, mygoui.RGBA(37, 99, 235, 0.12), mygoui.RGB(37, 99, 235))
 							}
@@ -942,7 +1050,7 @@ func (a *App) popoverView(c *mygoui.Context) {
 							mygoui.Row(c.Key("pop-acc-"+acc.Email)).Padding(9, 12).Gap(8).Radius(10).
 								Background(cardBg).Border(1, t.Border).AlignItems(mygoui.Center).Children(func() {
 								mygoui.Column(c).Grow(1).Gap(1).Children(func() {
-									mygoui.Text(c, acc.Email).FontSize(12).Bold().NoWrap()
+									mygoui.Text(c, a.maskEmail(acc.Email)).FontSize(12).Bold().NoWrap()
 									if acc.SubscriptionTier != "" {
 										mygoui.Text(c, acc.SubscriptionTier).FontSize(11).TextColor(t.TextMuted)
 									}
@@ -983,6 +1091,9 @@ func (a *App) miniTile(c *mygoui.Context, cardBg mygoui.Color, label, value stri
 
 func (a *App) mainView(c *mygoui.Context) {
 	c.SetTheme(a.resolveAppTheme(c))
+	if c.Shortcut(mygoui.Cmd|mygoui.Shift, mygoui.KeyM) {
+		a.privacyMask = !a.privacyMask
+	}
 	t := c.Theme()
 	bg := a.pageCanvasColor(t)
 	mygoui.Row(c).Fill().AlignItems(mygoui.Stretch).Background(bg).Children(func() {
@@ -996,6 +1107,8 @@ func (a *App) mainView(c *mygoui.Context) {
 					a.accountsPage(c)
 				case "usage":
 					a.usagePage(c)
+				case "insights":
+					a.insightsPage(c)
 				case "localization":
 					a.localizationPage(c)
 				case "settings":
@@ -1044,6 +1157,9 @@ func (a *App) sidebarView(c *mygoui.Context) {
 				}
 				row.OnClick(func() {
 					a.activeNav = item.id
+					if item.id == "insights" {
+						a.refreshAsync()
+					}
 					a.mainWin.Invalidate()
 				})
 				row.Children(func() {

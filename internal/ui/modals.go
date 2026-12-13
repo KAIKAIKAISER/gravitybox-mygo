@@ -29,9 +29,9 @@ func (a *App) renderModals(c *mygoui.Context) {
 						break
 					}
 				}
-				msg := fmt.Sprintf("检测到当前 Antigravity 已登录：%s (%s)。点击下方按钮保存凭据快照，后续可随时一键切换。", a.liveQuota.Email, a.liveQuota.Tier)
+				msg := fmt.Sprintf("检测到当前 Antigravity 已登录：%s (%s)。点击下方按钮保存凭据快照，后续可随时一键切换。", a.maskEmail(a.liveQuota.Email), a.liveQuota.Tier)
 				if hasLiveCred {
-					msg = fmt.Sprintf("当前账号 %s (%s) 已保存过登录凭据快照。点击下方按钮可更新为最新登录状态与配额。", a.liveQuota.Email, a.liveQuota.Tier)
+					msg = fmt.Sprintf("当前账号 %s (%s) 已保存过登录凭据快照。点击下方按钮可更新为最新登录状态与配额。", a.maskEmail(a.liveQuota.Email), a.liveQuota.Tier)
 				}
 				mygoui.Text(c, msg).FontSize(13).TextColor(t.TextMuted)
 			} else {
@@ -84,7 +84,7 @@ func (a *App) renderModals(c *mygoui.Context) {
 	mygoui.Modal(c, &a.showRenameModal, func() {
 		mygoui.Column(c).Width(360).Gap(12).Children(func() {
 			mygoui.Text(c, "重命名账号").FontSize(16).Bold()
-			mygoui.Text(c, a.renameTargetEmail).FontSize(12).TextColor(t.TextMuted)
+			mygoui.Text(c, a.maskEmail(a.renameTargetEmail)).FontSize(12).TextColor(t.TextMuted)
 			submitted := mygoui.TextInput(c.Key("rename-input"), &a.renameInput).AutoFocus().Submitted()
 			mygoui.Row(c).Gap(8).Justify(mygoui.End).Children(func() {
 				if mygoui.Button(c, "取消").Clicked() {
@@ -103,7 +103,7 @@ func (a *App) renderModals(c *mygoui.Context) {
 	mygoui.Modal(c, &a.showDeleteModal, func() {
 		mygoui.Column(c).Width(360).Gap(12).Children(func() {
 			mygoui.Text(c, "删除账号快照").FontSize(16).Bold()
-			mygoui.Text(c, fmt.Sprintf("确认删除 %s 的本地快照与凭据吗？", a.deleteTargetEmail)).FontSize(13).TextColor(t.TextMuted)
+			mygoui.Text(c, fmt.Sprintf("确认删除 %s 的本地快照与凭据吗？", a.maskEmail(a.deleteTargetEmail))).FontSize(13).TextColor(t.TextMuted)
 			mygoui.Row(c).Gap(8).Justify(mygoui.End).Children(func() {
 				if mygoui.Button(c, "取消").Clicked() {
 					a.showDeleteModal = false
@@ -225,6 +225,91 @@ func (a *App) renderModals(c *mygoui.Context) {
 			mygoui.Scroll(c).Height(320).Gap(4).Children(func() {
 				for i, s := range a.scanResult.Pending {
 					mygoui.Text(c.Key(fmt.Sprintf("scan-%d", i)), s).FontSize(12)
+				}
+			})
+		})
+	})
+
+	// 9. Third-Party Local Account Scan & Import Modal
+	mygoui.Modal(c, &a.showThirdPartyModal, func() {
+		mygoui.Column(c).Width(480).Gap(12).Children(func() {
+			mygoui.Text(c, "扫描本机第三方工具账号").FontSize(16).Bold()
+			mygoui.Text(c, "自动探测 ~/.antigravity_cockpit/accounts、%APPDATA%\\opencode\\antigravity-accounts.json 及 ~/.config/opencode/antigravity-accounts.json。").
+				FontSize(12).TextColor(t.TextMuted)
+			mygoui.Column(c).Padding(10).Gap(6).Radius(8).Border(1, t.Border).Children(func() {
+				if !a.thirdPartyScan.Found {
+					mygoui.Text(c, "未检测到本机第三方工具的账号 JSON 文件。").FontSize(12).TextColor(t.TextMuted)
+				} else {
+					mygoui.Text(c, fmt.Sprintf("已发现 %d 个可导入来源：", len(a.thirdPartyScan.DisplayPaths))).FontSize(12).Bold()
+					for _, dp := range a.thirdPartyScan.DisplayPaths {
+						mygoui.Text(c.Key("tp-"+dp), "• "+dp).FontSize(12).TextColor(t.TextMuted)
+					}
+				}
+			})
+			mygoui.Row(c).Gap(8).Justify(mygoui.End).Children(func() {
+				if mygoui.Button(c, "重新扫描").Disabled(a.acctBusy.Load()).Clicked() {
+					a.scanThirdPartyAccountsAsync(true)
+				}
+				if mygoui.Button(c, "关闭").Clicked() {
+					a.showThirdPartyModal = false
+				}
+				if mygoui.PrimaryButton(c, "确认导入").Disabled(!a.thirdPartyScan.Found || a.acctBusy.Load()).Clicked() {
+					a.scanThirdPartyAccountsAsync(false)
+				}
+			})
+		})
+	})
+
+	// 10. Selective Account Backup Export Modal
+	mygoui.Modal(c, &a.showBackupExportModal, func() {
+		mygoui.Column(c).Width(460).Gap(12).Children(func() {
+			mygoui.Row(c).AlignItems(mygoui.Center).Children(func() {
+				mygoui.Text(c, "导出账号备份").FontSize(16).Bold().Grow(1)
+				if mygoui.Button(c, "全选").Clicked() {
+					for _, acc := range a.savedAccounts {
+						if acc.HasCredentialSnapshot {
+							a.backupSelection[acc.Email] = true
+						}
+					}
+				}
+			})
+			mygoui.Text(c, "勾选要备份的账号（仅包含已保存刷新凭据的账号，导出为 gravitybox.accounts.backup 标准格式）。").
+				FontSize(12).TextColor(t.TextMuted)
+			mygoui.Scroll(c).Height(220).Gap(6).Children(func() {
+				for _, acc := range a.savedAccounts {
+					checked := a.backupSelection[acc.Email]
+					mygoui.Row(c.Key("bk-"+acc.Email)).Gap(8).AlignItems(mygoui.Center).Children(func() {
+						label := a.maskEmail(acc.Email)
+						if !acc.HasCredentialSnapshot {
+							label += " (缺少凭据快照)"
+						}
+						if mygoui.Checkbox(c, &checked, label).Disabled(!acc.HasCredentialSnapshot).Changed() {
+							a.backupSelection[acc.Email] = checked
+						}
+					})
+				}
+			})
+			if a.backupNotice != "" {
+				mygoui.Text(c, a.backupNotice).FontSize(12).TextColor(t.Accent)
+			}
+			mygoui.Row(c).Gap(8).Justify(mygoui.End).Children(func() {
+				if mygoui.Button(c, "关闭").Clicked() {
+					a.showBackupExportModal = false
+				}
+				var selected []string
+				for _, acc := range a.savedAccounts {
+					if a.backupSelection[acc.Email] && acc.HasCredentialSnapshot {
+						selected = append(selected, acc.Email)
+					}
+				}
+				if mygoui.PrimaryButton(c, fmt.Sprintf("导出选中 (%d)", len(selected))).Disabled(len(selected) == 0).Clicked() {
+					path, count, err := accounts.ExportAccountsBackup("", selected)
+					if err != nil {
+						a.backupNotice = fmt.Sprintf("导出失败: %v", err)
+					} else {
+						a.backupNotice = fmt.Sprintf("✓ 已导出 %d 个账号至 %s", count, path)
+						a.accountNotice = a.backupNotice
+					}
 				}
 			})
 		})

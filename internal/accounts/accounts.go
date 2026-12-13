@@ -572,7 +572,56 @@ func DeleteAccount(email string) error {
 	if strings.EqualFold(curID, email) {
 		curID = ""
 	}
+	cleanupSwitchJournalForAccount(email, filtered, list)
 	return saveIndex(curID, filtered)
+}
+
+func cleanupSwitchJournalForAccount(deletedKey string, remaining, previous []SavedAccount) {
+	var deletedIDs []string
+	var deletedEmails []string
+	for _, acc := range previous {
+		if strings.EqualFold(acc.Email, deletedKey) || acc.ID == deletedKey {
+			if acc.ID != "" {
+				deletedIDs = append(deletedIDs, acc.ID)
+			}
+			if acc.Email != "" {
+				deletedEmails = append(deletedEmails, acc.Email)
+			}
+		}
+	}
+	_ = remaining
+	for _, name := range []string{"switch-journal.json", "switch_journal.json"} {
+		p := filepath.Join(config.StateDir(), name)
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var doc map[string]any
+		if json.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		matched := false
+		for _, field := range []string{"target_id", "targetId", "account_id", "accountId", "email", "target_email"} {
+			v, _ := doc[field].(string)
+			v = strings.TrimSpace(v)
+			if v == "" {
+				continue
+			}
+			for _, id := range deletedIDs {
+				if v == id {
+					matched = true
+				}
+			}
+			for _, em := range deletedEmails {
+				if strings.EqualFold(v, em) {
+					matched = true
+				}
+			}
+		}
+		if matched {
+			_ = os.Remove(p)
+		}
+	}
 }
 
 // SwitchAccount performs an atomic Windows account switch via Antigravity 2.34.0 credential store (or legacy state.vscdb) + relaunch.
