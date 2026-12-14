@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -312,15 +313,34 @@ func FormatCountdown(resetTime string) string {
 	return fmt.Sprintf("%d分钟后重置", max(1, mins))
 }
 
+var localRPCTransport = &http.Transport{
+	Proxy: nil, // Strict loopback-only; never route 127.0.0.1 through system HTTP proxies.
+	DialContext: (&net.Dialer{
+		Timeout:   1500 * time.Millisecond,
+		KeepAlive: 30 * time.Second,
+	}).DialContext,
+	TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
+	TLSHandshakeTimeout: 1500 * time.Millisecond,
+	MaxIdleConns:        8,
+	MaxIdleConnsPerHost: 4,
+	MaxConnsPerHost:     8,
+	IdleConnTimeout:     30 * time.Second,
+}
+
+var localRPCClient = &http.Client{
+	Transport: localRPCTransport,
+	Timeout:   1800 * time.Millisecond,
+}
+
+// CloseIdleConnections closes any idle loopback connections held by the shared quota RPC client.
+func CloseIdleConnections() {
+	localRPCTransport.CloseIdleConnections()
+}
+
 func localRPC(ctx context.Context, scheme string, port int, path, csrf, payload string) ([]byte, error) {
 	cctx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
 	defer cancel()
 
-	// Strict loopback-only client; local Language Server uses a self-signed cert on 127.0.0.1.
-	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
-	}
-	client := &http.Client{Transport: tr, Timeout: 1800 * time.Millisecond}
 	req, err := http.NewRequestWithContext(cctx, http.MethodPost, fmt.Sprintf("%s://127.0.0.1:%d%s", scheme, port, path), bytes.NewBufferString(payload))
 	if err != nil {
 		return nil, err
@@ -328,11 +348,14 @@ func localRPC(ctx context.Context, scheme string, port int, path, csrf, payload 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-codeium-csrf-token", csrf)
 
-	resp, err := client.Do(req)
+	resp, err := localRPCClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}

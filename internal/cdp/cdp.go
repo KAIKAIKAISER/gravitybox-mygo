@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -40,6 +41,23 @@ func AssertLoopback(raw string) (*url.URL, error) {
 	return u, nil
 }
 
+var cdpHTTPTransport = &http.Transport{
+	Proxy: nil, // Strict loopback-only; never route 127.0.0.1 through system HTTP proxies.
+	DialContext: (&net.Dialer{
+		Timeout:   1500 * time.Millisecond,
+		KeepAlive: 30 * time.Second,
+	}).DialContext,
+	MaxIdleConns:        8,
+	MaxIdleConnsPerHost: 4,
+	MaxConnsPerHost:     8,
+	IdleConnTimeout:     30 * time.Second,
+}
+
+var cdpHTTPClient = &http.Client{
+	Transport: cdpHTTPTransport,
+	Timeout:   2 * time.Second,
+}
+
 // ListTargets fetches /json/list from a loopback CDP endpoint.
 func ListTargets(ctx context.Context, port int) ([]Target, error) {
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d/json/list", port)
@@ -50,12 +68,14 @@ func ListTargets(ctx context.Context, port int) ([]Target, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := cdpHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected CDP HTTP status: %d", resp.StatusCode)

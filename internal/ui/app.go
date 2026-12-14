@@ -34,7 +34,7 @@ import (
 	"gravitybox-mygo/resources"
 )
 
-const appVersion = "1.3.0"
+const appVersion = "1.3.1"
 
 var (
 	svgOverview    = mygoui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`))
@@ -122,8 +122,10 @@ type App struct {
 	relaunch   atomic.Bool
 	syncBusy   atomic.Bool
 	updBusy    atomic.Bool
-	mainOpen   atomic.Bool
-	popoverOpen atomic.Bool
+	mainOpen         atomic.Bool
+	popoverOpen      atomic.Bool
+	lastQuotaProbeMs atomic.Int64
+	quotaConnected   atomic.Bool
 
 	// Live probe state
 	antigravityRunning bool
@@ -220,6 +222,7 @@ func Run() error {
 	mygo.App.SetName("GravityBox")
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		app.quitting = true
+		quota.CloseIdleConnections()
 		hudBridge.Stop()
 		if app.controller != nil {
 			app.controller.Stop()
@@ -411,13 +414,24 @@ func (a *App) refreshAsync() {
 		cdpCancel()
 
 		var liveQ quota.LiveStatus
+		probedQuota := false
 		if running {
-			qCtx, qCancel := context.WithTimeout(context.Background(), 4*time.Second)
-			liveQ = quota.ProbeLive(qCtx)
-			qCancel()
-			if liveQ.Connected && liveQ.Email != "" {
-				usage.SetActiveAccountEmail(liveQ.Email)
+			lastQMs := a.lastQuotaProbeMs.Load()
+			dueBackground := lastQMs == 0 || time.Since(time.UnixMilli(lastQMs)) >= 15*time.Second
+			if uiVisible || !a.quotaConnected.Load() || dueBackground {
+				qCtx, qCancel := context.WithTimeout(context.Background(), 4*time.Second)
+				liveQ = quota.ProbeLive(qCtx)
+				qCancel()
+				probedQuota = true
+				a.lastQuotaProbeMs.Store(time.Now().UnixMilli())
+				a.quotaConnected.Store(liveQ.Connected)
+				if liveQ.Connected && liveQ.Email != "" {
+					usage.SetActiveAccountEmail(liveQ.Email)
+				}
 			}
+		} else {
+			probedQuota = true
+			a.quotaConnected.Store(false)
 		}
 
 		var packInfo asar.ZhPackInfo
@@ -476,7 +490,9 @@ func (a *App) refreshAsync() {
 			a.antigravityRunning = running
 			a.asarStatus = asarSt
 			a.cdpStatus = cdpSt
-			a.liveQuota = liveQ
+			if probedQuota {
+				a.liveQuota = liveQ
+			}
 			if uiVisible {
 				a.zhPackInfo = packInfo
 				a.usageSummary = uSum

@@ -7,7 +7,9 @@ import (
 	"encoding/base64"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -158,5 +160,45 @@ func TestBuildCodexBundleAndSwarmTarget(t *testing.T) {
 		if strings.Contains(ctrl.codexFullCSS, needle) {
 			t.Fatalf("found forbidden font override %q in codexFullCSS", needle)
 		}
+	}
+}
+
+func TestListTargetsReusesConnections(t *testing.T) {
+	var newConns atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/json/list" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			newConns.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+	defer cdpHTTPTransport.CloseIdleConnections()
+
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	for i := 0; i < 15; i++ {
+		targets, err := ListTargets(ctx, port)
+		if err != nil {
+			t.Fatalf("ListTargets call %d failed: %v", i, err)
+		}
+		if len(targets) != 0 {
+			t.Fatalf("expected 0 targets, got %d", len(targets))
+		}
+	}
+
+	got := newConns.Load()
+	t.Logf("ListTargets opened %d new TCP connections across 15 calls", got)
+	if got > 2 {
+		t.Fatalf("expected connection reuse (<=2 new connections), got %d", got)
 	}
 }
