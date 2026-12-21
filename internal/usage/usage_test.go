@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -429,5 +430,114 @@ func TestMultiDirSpeedEffortCSVAndInsights(t *testing.T) {
 	}
 	if rep.AvgOutputTPS != 75.0 || rep.MedianTTFT <= 0 {
 		t.Fatalf("unexpected Insights speed/ttft: tps=%.1f ttft=%.2f", rep.AvgOutputTPS, rep.MedianTTFT)
+	}
+}
+
+func TestSQLiteV3LedgerZeroWalAndCSVFormulaHardening(t *testing.T) {
+	resetUsageCachesForTest()
+	t.Cleanup(resetUsageCachesForTest)
+
+	tmp := t.TempDir()
+	appData := filepath.Join(tmp, "roaming")
+	t.Setenv("APPDATA", appData)
+	t.Setenv("XDG_CONFIG_HOME", appData)
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("HOME", tmp)
+
+	stateDir := config.StateDir()
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 0-byte WAL placeholder must yield identical fileStatSig to absent WAL
+	dummyDB := filepath.Join(stateDir, "dummy.db")
+	if err := os.WriteFile(dummyDB, []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sigNoWal := fileStatSig(dummyDB)
+	if err := os.WriteFile(dummyDB+"-wal", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sigEmptyWal := fileStatSig(dummyDB)
+	if sigNoWal == "" || sigNoWal != sigEmptyWal {
+		t.Fatalf("expected 0-byte WAL to preserve sig %q, got %q", sigNoWal, sigEmptyWal)
+	}
+
+	// 2. Columnar SQLite v3 ledger without events.payload column
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	now := time.Now().Unix()
+	ledgerPath := filepath.Join(stateDir, "usage-ledger-v2.sqlite")
+	ldb, err := sqlite.Open(ctx, ledgerPath, sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`PRAGMA user_version = 3;`,
+		`CREATE TABLE events(
+			event_key TEXT PRIMARY KEY,
+			timestamp INTEGER NOT NULL,
+			account_id TEXT NOT NULL DEFAULT '',
+			account_email TEXT NOT NULL DEFAULT '',
+			model TEXT NOT NULL,
+			thinking_effort TEXT NOT NULL DEFAULT '',
+			input_tokens INTEGER NOT NULL DEFAULT 0,
+			output_tokens INTEGER NOT NULL DEFAULT 0,
+			cached_tokens INTEGER NOT NULL DEFAULT 0,
+			cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+			total_tokens INTEGER NOT NULL DEFAULT 0,
+			streaming_duration_seconds REAL,
+			ttft_seconds REAL,
+			db_file TEXT NOT NULL DEFAULT '',
+			generation_index INTEGER,
+			is_superseded INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE rate_locks(event_key TEXT PRIMARY KEY, unit_price TEXT NOT NULL, usd REAL NOT NULL)`,
+		`CREATE TABLE event_aliases(legacy_key TEXT PRIMARY KEY, event_key TEXT NOT NULL)`,
+	} {
+		if _, err = ldb.Query(ctx, stmt); err != nil {
+			_ = ldb.Close()
+			t.Fatal(err)
+		}
+	}
+	_, err = ldb.Query(ctx, `INSERT INTO events(event_key, timestamp, account_id, account_email, model, thinking_effort, input_tokens, cached_tokens, cache_write_tokens, output_tokens, total_tokens, streaming_duration_seconds, ttft_seconds, db_file, generation_index, is_superseded) VALUES
+		('k1', ?, 'aid-1', '=CMD|calc', 'gemini-helium', 'High', 100, 400, 50, 250, 800, 2.5, 0.4, 'sess-123.db', 0, 0),
+		('k-superseded', ?, 'aid-1', 'v3@example.com', 'gemini-helium', 'Low', 999, 0, 0, 999, 1998, 1.0, 0.2, 'sess-123.db', 1, 1)`,
+		now-60, now-30)
+	if err != nil {
+		_ = ldb.Close()
+		t.Fatal(err)
+	}
+	if _, err := ldb.Query(ctx, `INSERT INTO rate_locks(event_key, unit_price, usd) VALUES ('k1', 'locked', 0.42)`); err != nil {
+		_ = ldb.Close()
+		t.Fatal(err)
+	}
+	_ = ldb.Close()
+
+	s := LoadSummary(ctx, 0, "all")
+	if s.PeriodRequests != 1 || s.PeriodTokens != 800 || math.Abs(s.PeriodUSD-0.42) > 1e-6 {
+		t.Fatalf("unexpected v3 ledger summary (expected 1 req/800 tok/$0.42): %+v", s)
+	}
+	if s.SpeedSampleCount != 1 || math.Abs(s.AvgOutputTPS-100.0) > 1e-6 {
+		t.Fatalf("expected v3 speed 100.0 tok/s, got %.2f", s.AvgOutputTPS)
+	}
+	if len(s.RecentEvents) != 1 || s.RecentEvents[0].SessionKey != "sess-123.db" {
+		t.Fatalf("expected SessionKey=sess-123.db, got %+v", s.RecentEvents)
+	}
+
+	// 3. CSV formula injection sanitization + email redaction without double redacting
+	csvPath, rows, err := ExportCSVWithOptions(ctx, 0, "all", false)
+	if err != nil || rows != 1 {
+		t.Fatalf("ExportCSVWithOptions(redact=false) failed: %v rows=%d", err, rows)
+	}
+	rawCSV, err := os.ReadFile(csvPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawCSV), "'=CMD|calc") {
+		t.Fatalf("expected CSV formula cell prefixed with single quote, got:\n%s", string(rawCSV))
+	}
+	if sanitizeCSVCell("  +SUM(A1)") != "'  +SUM(A1)" || sanitizeCSVCell("alice@example.com") != "alice@example.com" {
+		t.Fatalf("unexpected sanitizeCSVCell behavior")
 	}
 }

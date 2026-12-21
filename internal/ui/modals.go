@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -140,9 +141,10 @@ func (a *App) renderModals(c *mygoui.Context) {
 
 	// 6. Request Events Modal
 	mygoui.Modal(c, &a.showEventsModal, func() {
-		mygoui.Column(c).Width(620).Gap(12).Children(func() {
-			mygoui.Row(c).AlignItems(mygoui.Center).Children(func() {
+		mygoui.Column(c).Width(640).Gap(12).Children(func() {
+			mygoui.Row(c).Gap(8).AlignItems(mygoui.Center).Children(func() {
 				mygoui.Text(c, "近期请求明细").FontSize(16).Bold().Grow(1)
+				mygoui.Segmented(c, &a.eventsGroupMode, "按时间", "按会话").Label("明细视图")
 				if mygoui.Button(c, "关闭").Clicked() {
 					a.showEventsModal = false
 				}
@@ -152,10 +154,61 @@ func (a *App) renderModals(c *mygoui.Context) {
 					mygoui.Text(c, "当前范围暂无请求记录").FontSize(12).TextColor(t.TextMuted)
 					return
 				}
+				if a.eventsGroupMode == 1 {
+					type sessionAgg struct {
+						key      string
+						latestTs int64
+						reqs     int64
+						tokens   int64
+						usd      float64
+						topModel string
+					}
+					bySess := make(map[string]*sessionAgg)
+					for _, ev := range a.usageSummary.RecentEvents {
+						sk := strings.TrimSpace(ev.SessionKey)
+						if sk == "" {
+							sk = "未归属会话"
+						}
+						sa := bySess[sk]
+						if sa == nil {
+							sa = &sessionAgg{key: sk, latestTs: ev.Timestamp, topModel: ev.Model}
+							bySess[sk] = sa
+						}
+						if ev.Timestamp > sa.latestTs {
+							sa.latestTs = ev.Timestamp
+							sa.topModel = ev.Model
+						}
+						sa.reqs++
+						sa.tokens += ev.TotalTokens
+						sa.usd += ev.EstimatedUSD
+					}
+					sessions := make([]*sessionAgg, 0, len(bySess))
+					for _, sa := range bySess {
+						sessions = append(sessions, sa)
+					}
+					sort.Slice(sessions, func(i, j int) bool {
+						return sessions[i].latestTs > sessions[j].latestTs
+					})
+					for _, sa := range sessions {
+						dispKey := strings.TrimSuffix(sa.key, ".db")
+						if len(dispKey) > 16 {
+							dispKey = dispKey[:8] + "…" + dispKey[len(dispKey)-4:]
+						}
+						mygoui.Row(c.Key("esess-"+sa.key)).Gap(10).Padding(4, 0).AlignItems(mygoui.Center).Children(func() {
+							mygoui.Text(c, time.Unix(sa.latestTs, 0).Format("01-02 15:04")).FontSize(11).TextColor(t.TextMuted).Width(84)
+							mygoui.Column(c).Grow(1).Gap(1).Children(func() {
+								mygoui.Text(c, dispKey).FontSize(12).Bold().NoWrap()
+								mygoui.Text(c, fmt.Sprintf("%d req · %s", sa.reqs, a.displayModelName(sa.topModel))).FontSize(11).TextColor(t.TextMuted).NoWrap()
+							})
+							mygoui.Text(c, fmt.Sprintf("%s tok · %s", usage.FormatTokens(sa.tokens), usage.FormatUSD(sa.usd))).FontSize(12)
+						})
+					}
+					return
+				}
 				for idx, ev := range a.usageSummary.RecentEvents {
 					mygoui.Row(c.Key(fmt.Sprintf("ev-%d-%d", idx, ev.Timestamp))).Gap(10).Padding(4, 0).Children(func() {
 						mygoui.Text(c, time.Unix(ev.Timestamp, 0).Format("01-02 15:04")).FontSize(11).TextColor(t.TextMuted).Width(84)
-						mygoui.Text(c, ev.Model).FontSize(12).Bold().Grow(1)
+						mygoui.Text(c, a.displayModelName(ev.Model)).FontSize(12).Bold().Grow(1)
 						mygoui.Text(c, fmt.Sprintf("%s tok · %s", usage.FormatTokens(ev.TotalTokens), usage.FormatUSD(ev.EstimatedUSD))).FontSize(12)
 					})
 				}

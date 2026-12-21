@@ -249,3 +249,110 @@ func TestThirdPartyScanSelectiveBackupAndDeleteJournalCleanup(t *testing.T) {
 		t.Fatalf("expected switch-journal.json removed when deleting referenced account, err=%v", err)
 	}
 }
+
+func TestDualSlotUnifiedAndLegacySwitchWithRollback(t *testing.T) {
+	tmp := t.TempDir()
+	appData := filepath.Join(tmp, "roaming")
+	t.Setenv("APPDATA", appData)
+	t.Setenv("XDG_CONFIG_HOME", appData)
+	t.Setenv("USERPROFILE", tmp)
+	t.Setenv("HOME", tmp)
+
+	stateDir := config.StateDir()
+	agDir := config.AntigravityUserDataDir()
+	geminiDir := config.GeminiDir()
+	for _, d := range []string{filepath.Join(stateDir, "accounts"), agDir, geminiDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	origRead, origWrite, origDel := credReadFn, credWriteFn, credDeleteFn
+	origRun, origStop, origLaunch := isAntigravityRunningFn, stopAntigravityFn, launchAntigravityFn
+	t.Cleanup(func() {
+		credReadFn, credWriteFn, credDeleteFn = origRead, origWrite, origDel
+		isAntigravityRunningFn, stopAntigravityFn, launchAntigravityFn = origRun, origStop, origLaunch
+	})
+	creds := map[string]string{
+		credServiceLive + ":" + credAccountLiveUnified: `{"token":{"access_token":"u-access","token_type":"Bearer","refresh_token":"u-refresh","expires_in":3599},"auth_method":"consumer","id_token_email":"uni@example.com"}`,
+	}
+	credReadFn = func(service, account string) (string, bool, error) {
+		v, ok := creds[service+":"+account]
+		return v, ok, nil
+	}
+	credWriteFn = func(service, account, secret string) error {
+		creds[service+":"+account] = secret
+		return nil
+	}
+	credDeleteFn = func(service, account string) error {
+		delete(creds, service+":"+account)
+		return nil
+	}
+	isAntigravityRunningFn = func() bool { return false }
+	stopAntigravityFn = func(context.Context) error { return nil }
+	launchAntigravityFn = func(string, int) error { return nil }
+
+	// Unified session flag present -> SnapshotCurrentFromVscdb picks antigravity-unified and marks Unified=true
+	flagPath := filepath.Join(geminiDir, unifiedSessionFlagKey)
+	if err := os.WriteFile(flagPath, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := SnapshotCurrentFromVscdb(ctx, "uni@example.com", "Uni", "PRO"); err != nil {
+		t.Fatalf("SnapshotCurrentFromVscdb(unified): %v", err)
+	}
+
+	// Add a Legacy account via JSON import (unified=false)
+	legacyPath := filepath.Join(tmp, "legacy.json")
+	if err := os.WriteFile(legacyPath, []byte(`{"email":"leg@example.com","name":"Legacy","refresh_token":"l-refresh","unified":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, err := ImportAccountsFromJSONPaths([]string{legacyPath}); err != nil {
+		t.Fatalf("ImportAccountsFromJSONPaths: %v", err)
+	}
+
+	_, saved, err := ListSaved()
+	if err != nil || len(saved) != 2 {
+		t.Fatalf("expected 2 saved accounts, got %d err=%v", len(saved), err)
+	}
+	var uniFound, legFound bool
+	for _, acc := range saved {
+		if acc.Email == "uni@example.com" && acc.Unified {
+			uniFound = true
+		}
+		if acc.Email == "leg@example.com" && !acc.Unified {
+			legFound = true
+		}
+	}
+	if !uniFound || !legFound {
+		t.Fatalf("unexpected Unified flags: %+v", saved)
+	}
+
+	// Switch to Legacy -> writes gemini:antigravity, deletes gemini:antigravity-unified, removes flag file
+	if err := SwitchAccount(ctx, "leg@example.com", "", 0); err != nil {
+		t.Fatalf("SwitchAccount(legacy): %v", err)
+	}
+	if _, ok := creds[credServiceLive+":"+credAccountLive]; !ok {
+		t.Fatalf("expected legacy live credential populated")
+	}
+	if _, ok := creds[credServiceLive+":"+credAccountLiveUnified]; ok {
+		t.Fatalf("expected unified live credential cleared when switching to legacy")
+	}
+	if _, err := os.Stat(flagPath); !os.IsNotExist(err) {
+		t.Fatalf("expected unified session flag removed on legacy switch")
+	}
+
+	// Switch back to Unified -> writes gemini:antigravity-unified, deletes gemini:antigravity, recreates flag file
+	if err := SwitchAccount(ctx, "uni@example.com", "", 0); err != nil {
+		t.Fatalf("SwitchAccount(unified): %v", err)
+	}
+	if _, ok := creds[credServiceLive+":"+credAccountLiveUnified]; !ok {
+		t.Fatalf("expected unified live credential populated")
+	}
+	if _, ok := creds[credServiceLive+":"+credAccountLive]; ok {
+		t.Fatalf("expected legacy live credential cleared when switching to unified")
+	}
+	if _, err := os.Stat(flagPath); err != nil {
+		t.Fatalf("expected unified session flag recreated on unified switch: %v", err)
+	}
+}

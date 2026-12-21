@@ -72,6 +72,46 @@
       .replace(/\bx[\s_-]*high\b/gi, 'Extra High');
   }
 
+  function _isOrchestratorModelLabel(label) {
+    const s = String(label || '').trim();
+    return /^orchestrator\b/i.test(s) || /\(\s*orchestrator\s*\)\s*$/i.test(s);
+  }
+
+  function _stripOrchestratorMarker(label) {
+    return String(label || '')
+      .trim()
+      .replace(/^orchestrator\b[\s:·-]*/i, '')
+      .replace(/\(\s*orchestrator\s*\)\s*$/i, '')
+      .trim();
+  }
+
+  function _isOrchestratorRoutableGemini(label) {
+    const s = String(label || '').trim();
+    return Boolean(s && (_isOrchestratorModelLabel(s) || /^gemini\b/i.test(s)));
+  }
+
+  function _isModelSwitchDetected(curModelDisplay, lastModelDisplay, normModelFn) {
+    const curNorm = normModelFn(curModelDisplay);
+    const lastNorm = lastModelDisplay ? normModelFn(lastModelDisplay) : '';
+    if (!curNorm || !lastNorm || curNorm === lastNorm) return false;
+    const curIsOrch = _isOrchestratorModelLabel(curModelDisplay);
+    const lastIsOrch = _isOrchestratorModelLabel(lastModelDisplay);
+    if (curIsOrch || lastIsOrch) {
+      const curStripped = normModelFn(_stripOrchestratorMarker(curModelDisplay));
+      const lastStripped = normModelFn(_stripOrchestratorMarker(lastModelDisplay));
+      if (curStripped && lastStripped && curStripped === lastStripped) {
+        return false;
+      }
+      if (curIsOrch && _isOrchestratorRoutableGemini(lastModelDisplay)) {
+        return false;
+      }
+      if (lastIsOrch && lastStripped && curNorm.includes(lastStripped) && _isOrchestratorRoutableGemini(curModelDisplay)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function computeStatusSnapshot({
     now = Date.now(),
     st = null,
@@ -136,8 +176,8 @@
     const stRetrying = Boolean(st && st.pendingRetrying);
     const liveRetrying = Boolean(
       isExecuting &&
-        hasProvider &&
-        (execCase === 'modelRequest' || Boolean(loadingRetryMatch) || isLiveNonCancelErr)
+        (Boolean(loadingRetryMatch) ||
+          (hasProvider && (execCase === 'modelRequest' || isLiveNonCancelErr)))
     );
     const isRetrying = Boolean(isExecuting && !liveDefinitelyStopped && (stRetrying || liveRetrying));
 
@@ -170,9 +210,7 @@
 
     const curModelDisplay = _formatDisplayModelLabel(curModel);
     const lastModelDisplay = _formatDisplayModelLabel(st && st.lastModelLabel ? st.lastModelLabel : '');
-    const curNorm = normModelFn(curModelDisplay);
-    const lastNorm = lastModelDisplay ? normModelFn(lastModelDisplay) : '';
-    const modelSwitched = Boolean(curNorm && lastNorm && curNorm !== lastNorm);
+    const modelSwitched = _isModelSwitchDetected(curModelDisplay, lastModelDisplay, normModelFn);
 
     const isModelWaiting = Boolean(isExecuting && waitDurSec >= cfg.SLOW_WAIT_SEC);
     const hardErrMsg = offlineProblem || unconnProblem || apiErrMsg;

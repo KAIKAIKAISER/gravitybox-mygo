@@ -42,6 +42,7 @@ type backupTokenPayload struct {
 	Email           string `json:"email"`
 	ProjectID       string `json:"project_id,omitempty"`
 	IDToken         string `json:"id_token,omitempty"`
+	Unified         bool   `json:"unified,omitempty"`
 }
 
 type backupAccountPayload struct {
@@ -211,6 +212,9 @@ func ImportAccountsFromJSONPaths(paths []string) (imported, updated, skipped int
 				accName = rec.name
 				list[idx].Name = accName
 			}
+			if rec.unified {
+				list[idx].Unified = true
+			}
 			updated++
 		} else {
 			accID = newAccountUUID()
@@ -223,6 +227,7 @@ func ImportAccountsFromJSONPaths(paths []string) (imported, updated, skipped int
 				Email:     rec.email,
 				Name:      accName,
 				UpdatedAt: now,
+				Unified:   rec.unified,
 			})
 			byEmail[emailLow] = len(list) - 1
 			imported++
@@ -275,6 +280,9 @@ func ExportAccountsBackup(targetPath string, selectedKeys []string) (string, int
 		tok, ok := readExportableToken(acc.ID, acc.Email)
 		if !ok || strings.TrimSpace(tok.RefreshToken) == "" {
 			continue
+		}
+		if acc.Unified {
+			tok.Unified = true
 		}
 		if wanted != nil {
 			if wanted[idLow] {
@@ -347,6 +355,7 @@ type parsedImportRecord struct {
 	expiryTS     int64
 	projectID    string
 	idToken      string
+	unified      bool
 }
 
 func collectScanCandidateFiles(inputPaths []string) []string {
@@ -525,6 +534,11 @@ func parseImportCandidate(m map[string]any) (parsedImportRecord, bool) {
 		idToken = strField(tokMap, "id_token", "idToken")
 	}
 
+	unified, _ := m["unified"].(bool)
+	if !unified && tokMap != nil {
+		unified, _ = tokMap["unified"].(bool)
+	}
+
 	return parsedImportRecord{
 		email:        email,
 		name:         name,
@@ -535,6 +549,7 @@ func parseImportCandidate(m map[string]any) (parsedImportRecord, bool) {
 		expiryTS:     expiryTS,
 		projectID:    projectID,
 		idToken:      idToken,
+		unified:      unified,
 	}, true
 }
 
@@ -580,6 +595,7 @@ func persistImportedCredentials(id, name string, rec parsedImportRecord, now int
 	existing["id"] = id
 	existing["email"] = rec.email
 	existing["name"] = name
+	existing["unified"] = rec.unified
 	existing["token"] = backupTokenPayload{
 		AccessToken:     rec.accessToken,
 		RefreshToken:    rec.refreshToken,
@@ -589,6 +605,7 @@ func persistImportedCredentials(id, name string, rec parsedImportRecord, now int
 		Email:           rec.email,
 		ProjectID:       rec.projectID,
 		IDToken:         rec.idToken,
+		Unified:         rec.unified,
 	}
 	raw, err := json.MarshalIndent(existing, "", "  ")
 	if err != nil {

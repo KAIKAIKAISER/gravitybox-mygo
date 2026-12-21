@@ -49,6 +49,7 @@ type EventRecord struct {
 	Timestamp        int64
 	Model            string
 	Effort           string
+	SessionKey       string
 	InputTokens      int64
 	CachedTokens     int64
 	CacheWriteTokens int64
@@ -414,15 +415,185 @@ func loadLedgerCached(ctx context.Context) ([]cachedUsageEvent, map[string]bool,
 	}
 	defer db.Close()
 
+	hasPayloadCol := true
+	if cols, cErr := db.Query(ctx, `PRAGMA table_info(events)`); cErr == nil && len(cols.Values) > 0 {
+		hasPayloadCol = false
+		for _, c := range cols.Values {
+			if len(c) >= 2 {
+				if colName, ok := c[1].(string); ok && strings.EqualFold(colName, "payload") {
+					hasPayloadCol = true
+					break
+				}
+			}
+		}
+	}
+
+	var evs []cachedUsageEvent
+	var dbKeys map[string]bool
+	var triplets map[string]bool
+
+	if !hasPayloadCol {
+		evs, dbKeys, triplets = loadLedgerV3Rows(ctx, db)
+	} else {
+		rows, err := db.Query(ctx, `
+			SELECT e.timestamp, e.account_id, e.model, e.payload, COALESCE(l.usd, -1)
+			FROM events e
+			LEFT JOIN rate_locks l ON l.event_key = e.event_key
+			LEFT JOIN event_aliases a ON a.legacy_key = e.event_key
+			WHERE a.legacy_key IS NULL
+			ORDER BY e.timestamp DESC, e.rowid DESC`)
+		if err != nil {
+			rows, err = db.Query(ctx, `SELECT timestamp, account_id, model, payload, -1 FROM events ORDER BY timestamp DESC, rowid DESC`)
+			if err != nil {
+				return nil, map[string]bool{}, map[string]bool{}
+			}
+		}
+
+		evs = make([]cachedUsageEvent, 0, len(rows.Values))
+		dbKeys = make(map[string]bool, len(rows.Values))
+		triplets = make(map[string]bool)
+
+		cacheMu.Lock()
+		for _, r := range rows.Values {
+			if len(r) < 4 {
+				continue
+			}
+			ts := toInt64(r[0])
+			acctID, _ := r[1].(string)
+			model, _ := r[2].(string)
+			payloadStr, _ := r[3].(string)
+			if payloadStr == "" {
+				continue
+			}
+			var ev struct {
+				Model            string   `json:"model"`
+				ThinkingEffort   string   `json:"thinking_effort"`
+				AccountID        string   `json:"account_id"`
+				AccountEmail     string   `json:"account_email"`
+				InputTokens      int64    `json:"input_tokens"`
+				CachedTokens     int64    `json:"cached_tokens"`
+				CacheWriteTokens int64    `json:"cache_write_tokens"`
+				OutputTokens     int64    `json:"output_tokens"`
+				TotalTokens      int64    `json:"total_tokens"`
+				EstimatedUSD     float64  `json:"estimated_usd"`
+				StreamDur        *float64 `json:"streaming_duration_seconds"`
+				TTFT             *float64 `json:"ttft_seconds"`
+				DBFile           string   `json:"db_file"`
+				GenerationIndex  *int     `json:"generation_index"`
+			}
+			if json.Unmarshal([]byte(payloadStr), &ev) != nil {
+				continue
+			}
+			rawModelForEffort := ev.Model
+			if rawModelForEffort == "" {
+				rawModelForEffort = model
+			}
+			if model == "" {
+				model = ev.Model
+			}
+			if slug := hud.NormalizeModelSlug(model); slug != "" {
+				model = slug
+			} else if model == "" {
+				model = "unknown"
+			}
+			effort := normalizeThinkingEffortLabel(ev.ThinkingEffort)
+			if effort == "" {
+				effort = extractThinkingEffortFromRaw(rawModelForEffort)
+			}
+			if acctID == "" {
+				acctID = ev.AccountID
+			}
+			email := ev.AccountEmail
+			if email == "" && acctID != "" {
+				email = acctEmailByID[acctID]
+			}
+			evUSD := ev.EstimatedUSD
+			if len(r) >= 5 {
+				if locked := toFloat64(r[4]); locked >= 0 {
+					evUSD = locked
+				}
+			}
+			if evUSD <= 0 {
+				evUSD = estimateEventCost(model, float64(ts), ev.InputTokens, ev.CachedTokens, ev.CacheWriteTokens, ev.OutputTokens)
+			}
+
+			dbBase := cleanDBBase(ev.DBFile)
+			var dbGenKey string
+			if ev.GenerationIndex != nil && dbBase != "" {
+				dbGenKey = dbBase + ":" + strconv.Itoa(*ev.GenerationIndex)
+				if dbKeys[dbGenKey] {
+					continue
+				}
+			}
+
+			var streamDur, ttft float32
+			if ev.StreamDur != nil && *ev.StreamDur > 0 && *ev.StreamDur < 36000 {
+				streamDur = float32(*ev.StreamDur)
+			}
+			if ev.TTFT != nil && *ev.TTFT >= 0 && *ev.TTFT < 36000 {
+				ttft = float32(*ev.TTFT)
+			}
+
+			item := cachedUsageEvent{
+				Timestamp:        ts,
+				AccountID:        internLocked(acctID),
+				AccountEmail:     internLocked(email),
+				Model:            internLocked(model),
+				ThinkingEffort:   internLocked(effort),
+				InputTokens:      ev.InputTokens,
+				CachedTokens:     ev.CachedTokens,
+				CacheWriteTokens: ev.CacheWriteTokens,
+				OutputTokens:     ev.OutputTokens,
+				TotalTokens:      ev.TotalTokens,
+				EstimatedUSD:     evUSD,
+				StreamDur:        streamDur,
+				TTFT:             ttft,
+				DBFile:           internLocked(dbBase),
+			}
+			if ev.GenerationIndex != nil {
+				item.GenIdx = *ev.GenerationIndex
+				item.HasGenIdx = true
+				if dbGenKey != "" {
+					dbKeys[dbGenKey] = true
+				}
+			}
+			if dbGenKey == "" {
+				triplets[tripletKey(ts, item.Model, ev.TotalTokens)] = true
+			}
+			evs = append(evs, item)
+		}
+		cacheMu.Unlock()
+	}
+
+	cacheMu.Lock()
+	ledgerSig = sig
+	ledgerEvents = evs
+	ledgerDBKeys = dbKeys
+	ledgerEventKeys = triplets
+	cacheMu.Unlock()
+
+	return evs, dbKeys, triplets
+}
+
+func loadLedgerV3Rows(ctx context.Context, db *sqlite.DB) ([]cachedUsageEvent, map[string]bool, map[string]bool) {
 	rows, err := db.Query(ctx, `
-		SELECT e.timestamp, e.account_id, e.model, e.payload, COALESCE(l.usd, -1)
+		SELECT e.timestamp, e.account_id, e.account_email, e.model, e.thinking_effort,
+		       e.input_tokens, e.cached_tokens, e.cache_write_tokens, e.output_tokens, e.total_tokens,
+		       e.streaming_duration_seconds, e.ttft_seconds, e.db_file, e.generation_index,
+		       COALESCE(l.usd, -1)
 		FROM events e
 		LEFT JOIN rate_locks l ON l.event_key = e.event_key
 		LEFT JOIN event_aliases a ON a.legacy_key = e.event_key
-		WHERE a.legacy_key IS NULL
+		WHERE a.legacy_key IS NULL AND COALESCE(e.is_superseded, 0) = 0
 		ORDER BY e.timestamp DESC, e.rowid DESC`)
 	if err != nil {
-		rows, err = db.Query(ctx, `SELECT timestamp, account_id, model, payload, -1 FROM events ORDER BY timestamp DESC, rowid DESC`)
+		rows, err = db.Query(ctx, `
+			SELECT timestamp, account_id, account_email, model, thinking_effort,
+			       input_tokens, cached_tokens, cache_write_tokens, output_tokens, total_tokens,
+			       streaming_duration_seconds, ttft_seconds, db_file, generation_index, -1
+			FROM events
+			WHERE COALESCE(is_superseded, 0) = 0
+			ORDER BY timestamp DESC, rowid DESC`)
 		if err != nil {
 			return nil, map[string]bool{}, map[string]bool{}
 		}
@@ -433,84 +604,61 @@ func loadLedgerCached(ctx context.Context) ([]cachedUsageEvent, map[string]bool,
 	triplets := make(map[string]bool)
 
 	cacheMu.Lock()
+	defer cacheMu.Unlock()
 	for _, r := range rows.Values {
-		if len(r) < 4 {
+		if len(r) < 15 {
 			continue
 		}
 		ts := toInt64(r[0])
 		acctID, _ := r[1].(string)
-		model, _ := r[2].(string)
-		payloadStr, _ := r[3].(string)
-		if payloadStr == "" {
+		email, _ := r[2].(string)
+		rawModel, _ := r[3].(string)
+		rawEffort, _ := r[4].(string)
+		inTok := toInt64(r[5])
+		cachedTok := toInt64(r[6])
+		cacheWriteTok := toInt64(r[7])
+		outTok := toInt64(r[8])
+		totalTok := toInt64(r[9])
+		if totalTok <= 0 {
+			totalTok = inTok + cachedTok + cacheWriteTok + outTok
+		}
+		if totalTok <= 0 {
 			continue
 		}
-		var ev struct {
-			Model            string   `json:"model"`
-			ThinkingEffort   string   `json:"thinking_effort"`
-			AccountID        string   `json:"account_id"`
-			AccountEmail     string   `json:"account_email"`
-			InputTokens      int64    `json:"input_tokens"`
-			CachedTokens     int64    `json:"cached_tokens"`
-			CacheWriteTokens int64    `json:"cache_write_tokens"`
-			OutputTokens     int64    `json:"output_tokens"`
-			TotalTokens      int64    `json:"total_tokens"`
-			EstimatedUSD     float64  `json:"estimated_usd"`
-			StreamDur        *float64 `json:"streaming_duration_seconds"`
-			TTFT             *float64 `json:"ttft_seconds"`
-			DBFile           string   `json:"db_file"`
-			GenerationIndex  *int     `json:"generation_index"`
-		}
-		if json.Unmarshal([]byte(payloadStr), &ev) != nil {
-			continue
-		}
-		rawModelForEffort := ev.Model
-		if rawModelForEffort == "" {
-			rawModelForEffort = model
-		}
+
+		model := hud.NormalizeModelSlug(rawModel)
 		if model == "" {
-			model = ev.Model
-		}
-		if slug := hud.NormalizeModelSlug(model); slug != "" {
-			model = slug
-		} else if model == "" {
 			model = "unknown"
 		}
-		effort := normalizeThinkingEffortLabel(ev.ThinkingEffort)
+		effort := normalizeThinkingEffortLabel(rawEffort)
 		if effort == "" {
-			effort = extractThinkingEffortFromRaw(rawModelForEffort)
+			effort = extractThinkingEffortFromRaw(rawModel)
 		}
-		if acctID == "" {
-			acctID = ev.AccountID
-		}
-		email := ev.AccountEmail
 		if email == "" && acctID != "" {
 			email = acctEmailByID[acctID]
 		}
-		evUSD := ev.EstimatedUSD
-		if len(r) >= 5 {
-			if locked := toFloat64(r[4]); locked >= 0 {
-				evUSD = locked
-			}
-		}
-		if evUSD <= 0 {
-			evUSD = estimateEventCost(model, float64(ts), ev.InputTokens, ev.CachedTokens, ev.CacheWriteTokens, ev.OutputTokens)
+		evUSD := toFloat64(r[14])
+		if evUSD < 0 {
+			evUSD = estimateEventCost(model, float64(ts), inTok, cachedTok, cacheWriteTok, outTok)
 		}
 
-		dbBase := cleanDBBase(ev.DBFile)
+		dbFileStr, _ := r[12].(string)
+		dbBase := cleanDBBase(dbFileStr)
+		genIdx, hasGenIdx := toNullableInt(r[13])
 		var dbGenKey string
-		if ev.GenerationIndex != nil && dbBase != "" {
-			dbGenKey = dbBase + ":" + strconv.Itoa(*ev.GenerationIndex)
+		if hasGenIdx && dbBase != "" {
+			dbGenKey = dbBase + ":" + strconv.Itoa(genIdx)
 			if dbKeys[dbGenKey] {
 				continue
 			}
 		}
 
 		var streamDur, ttft float32
-		if ev.StreamDur != nil && *ev.StreamDur > 0 && *ev.StreamDur < 36000 {
-			streamDur = float32(*ev.StreamDur)
+		if sd, ok := toNullableFloat64(r[10]); ok && sd > 0 && sd < 36000 {
+			streamDur = float32(sd)
 		}
-		if ev.TTFT != nil && *ev.TTFT >= 0 && *ev.TTFT < 36000 {
-			ttft = float32(*ev.TTFT)
+		if tVal, ok := toNullableFloat64(r[11]); ok && tVal >= 0 && tVal < 36000 {
+			ttft = float32(tVal)
 		}
 
 		item := cachedUsageEvent{
@@ -519,35 +667,25 @@ func loadLedgerCached(ctx context.Context) ([]cachedUsageEvent, map[string]bool,
 			AccountEmail:     internLocked(email),
 			Model:            internLocked(model),
 			ThinkingEffort:   internLocked(effort),
-			InputTokens:      ev.InputTokens,
-			CachedTokens:     ev.CachedTokens,
-			CacheWriteTokens: ev.CacheWriteTokens,
-			OutputTokens:     ev.OutputTokens,
-			TotalTokens:      ev.TotalTokens,
+			InputTokens:      inTok,
+			CachedTokens:     cachedTok,
+			CacheWriteTokens: cacheWriteTok,
+			OutputTokens:     outTok,
+			TotalTokens:      totalTok,
 			EstimatedUSD:     evUSD,
 			StreamDur:        streamDur,
 			TTFT:             ttft,
 			DBFile:           internLocked(dbBase),
+			GenIdx:           genIdx,
+			HasGenIdx:        hasGenIdx,
 		}
-		if ev.GenerationIndex != nil {
-			item.GenIdx = *ev.GenerationIndex
-			item.HasGenIdx = true
-			if dbGenKey != "" {
-				dbKeys[dbGenKey] = true
-			}
-		}
-		if dbGenKey == "" {
-			triplets[tripletKey(ts, item.Model, ev.TotalTokens)] = true
+		if dbGenKey != "" {
+			dbKeys[dbGenKey] = true
+		} else {
+			triplets[tripletKey(ts, item.Model, totalTok)] = true
 		}
 		evs = append(evs, item)
 	}
-
-	ledgerSig = sig
-	ledgerEvents = evs
-	ledgerDBKeys = dbKeys
-	ledgerEventKeys = triplets
-	cacheMu.Unlock()
-
 	return evs, dbKeys, triplets
 }
 
@@ -895,6 +1033,7 @@ func aggregateSummary(events []cachedUsageEvent, period int, accountFilter strin
 				Timestamp:        ev.Timestamp,
 				Model:            ev.Model,
 				Effort:           eff,
+				SessionKey:       cleanDBBase(ev.DBFile),
 				InputTokens:      ev.InputTokens,
 				CachedTokens:     ev.CachedTokens,
 				CacheWriteTokens: ev.CacheWriteTokens,
@@ -1034,7 +1173,7 @@ func fileStatSig(path string) string {
 	}
 	walSize := int64(0)
 	walMt := int64(0)
-	if ws, err := os.Stat(path + "-wal"); err == nil {
+	if ws, err := os.Stat(path + "-wal"); err == nil && ws.Size() > 0 {
 		walSize = ws.Size()
 		walMt = ws.ModTime().UnixNano()
 	}
@@ -1208,6 +1347,11 @@ func extractThinkingEffortFromRaw(candidates ...string) string {
 
 // ExportCSV writes all filtered usage events for the selected period/account to %APPDATA%\GravityBox\reports\ as UTF-8 BOM CSV.
 func ExportCSV(ctx context.Context, period int, accountFilter string) (string, int, error) {
+	return ExportCSVWithOptions(ctx, period, accountFilter, false)
+}
+
+// ExportCSVWithOptions writes filtered usage events to CSV with formula-injection neutralization and optional email redaction.
+func ExportCSVWithOptions(ctx context.Context, period int, accountFilter string, redactEmails bool) (string, int, error) {
 	hud.LoadPricingOverrides(config.StateDir())
 	refreshAccountLookup()
 	refreshObservations()
@@ -1241,12 +1385,16 @@ func ExportCSV(ctx context.Context, period int, accountFilter string) (string, i
 		if ev.TTFT > 0 {
 			ttftStr = fmt.Sprintf("%.2f", ev.TTFT)
 		}
+		acctCell := ev.AccountEmail
+		if redactEmails && acctCell != "" {
+			acctCell = redactEmailForCSV(acctCell)
+		}
 		_ = w.Write([]string{
 			strconv.FormatInt(ev.Timestamp, 10),
-			tsStr,
-			ev.AccountEmail,
-			ev.Model,
-			ev.ThinkingEffort,
+			sanitizeCSVCell(tsStr),
+			sanitizeCSVCell(acctCell),
+			sanitizeCSVCell(ev.Model),
+			sanitizeCSVCell(ev.ThinkingEffort),
 			strconv.FormatInt(ev.InputTokens, 10),
 			strconv.FormatInt(ev.CachedTokens, 10),
 			strconv.FormatInt(ev.CacheWriteTokens, 10),
@@ -1255,7 +1403,7 @@ func ExportCSV(ctx context.Context, period int, accountFilter string) (string, i
 			fmt.Sprintf("%.6f", ev.EstimatedUSD),
 			tpsStr,
 			ttftStr,
-			ev.DBFile,
+			sanitizeCSVCell(ev.DBFile),
 		})
 	}
 	w.Flush()
@@ -1263,6 +1411,64 @@ func ExportCSV(ctx context.Context, period int, accountFilter string) (string, i
 		return "", 0, err
 	}
 	return path, len(filtered), os.WriteFile(path, buf.Bytes(), 0o600)
+}
+
+func sanitizeCSVCell(s string) string {
+	if s == "" {
+		return ""
+	}
+	trimmed := strings.TrimLeft(s, " ")
+	if strings.ContainsRune("=+-@\t\r", rune(s[0])) || (trimmed != "" && strings.ContainsRune("=+-@", rune(trimmed[0]))) {
+		return "'" + s
+	}
+	return s
+}
+
+func redactEmailForCSV(email string) string {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return ""
+	}
+	parts := strings.SplitN(email, "@", 2)
+	r := []rune(parts[0])
+	maskedLocal := "***"
+	if len(r) > 0 {
+		maskedLocal = string(r[:1]) + "***"
+	}
+	if len(parts) < 2 || parts[1] == "" {
+		return maskedLocal
+	}
+	dom := []rune(parts[1])
+	if len(dom) <= 2 {
+		return maskedLocal + "@***"
+	}
+	return maskedLocal + "@" + string(dom[:1]) + "***"
+}
+
+func toNullableInt(v any) (int, bool) {
+	switch x := v.(type) {
+	case int:
+		return x, true
+	case int64:
+		return int(x), true
+	case float64:
+		return int(x), true
+	default:
+		return 0, false
+	}
+}
+
+func toNullableFloat64(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case int64:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	default:
+		return 0, false
+	}
 }
 
 func filterEventsByPeriodAndAccount(events []cachedUsageEvent, period int, accountFilter string) []cachedUsageEvent {

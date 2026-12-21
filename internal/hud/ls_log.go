@@ -69,6 +69,9 @@ func ReadRecentLsRetryInfo(lsLogFile string, sinceMs int64, nowDate time.Time) *
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return nil
 	}
+	if n <= 0 {
+		return nil
+	}
 	text := string(buf[:n])
 	lines := strings.Split(text, "\n")
 

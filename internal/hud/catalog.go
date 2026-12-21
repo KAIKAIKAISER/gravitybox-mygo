@@ -81,7 +81,7 @@ var (
 	familyRules = []familyRule{
 		{re: regexp.MustCompile(`(?i)^gemini-(?:1\.5|2\.0|2\.5|3(?:\.\d+)?)-pro|^gemini-pro`), capacity: 200_000, compact: "200K"},
 		{re: regexp.MustCompile(`(?i)^gemini-(?:1\.5|2\.0|2\.5|3(?:\.\d+)?)-flash`), capacity: 200_000, compact: "200K"},
-		{re: regexp.MustCompile(`(?i)^gemini-[4-9](?:\.\d+)?-[a-z0-9]+`), capacity: 200_000, compact: "200K"},
+		{re: regexp.MustCompile(`(?i)^gemini-[4-9](?:\.\d+)?-[a-z0-9]+|^gemini-[a-z][a-z0-9-]*`), capacity: 200_000, compact: "200K"},
 		{re: regexp.MustCompile(`(?i)^claude-(?:3|4|5)|^claude-(?:sonnet|opus|haiku)`), capacity: 200_000, compact: "200K"},
 		{re: regexp.MustCompile(`(?i)^gpt-4o|^gpt-4\.1|^gpt-5|^o[134]|^gpt-oss`), capacity: 128_000, compact: "128K"},
 	}
@@ -103,6 +103,8 @@ var (
 	}
 
 	internalPlaceholderMap = map[string]string{
+		"model_placeholder_m556":    "gemini-helium",
+		"gemini-4-helium":           "gemini-helium",
 		"model_placeholder_m667":    "gemini-4-carbon",
 		"model_placeholder_m668":    "gemini-4-argon",
 		"model_placeholder_m669":    "gemini-4-hydrogen",
@@ -118,8 +120,9 @@ var (
 	parenGroupRe  = regexp.MustCompile(`（[^）]*）|\([^)]*\)`)
 	nonSlugRe     = regexp.MustCompile(`[^a-z0-9.]+`)
 	geminiDynRe   = regexp.MustCompile(`(?i)^gemini-([4-9](?:\.\d+)?)-([a-z][a-z0-9]*?)(?:-(trial|preview|exp))?$`)
+	geminiUnverRe = regexp.MustCompile(`(?i)^gemini-([a-z][a-z0-9]*?)(?:-(trial|preview|exp))?$`)
 	claudeDynRe   = regexp.MustCompile(`(?i)^claude-(opus|sonnet|haiku)-(\d+)-(\d+)$`)
-	geminiCodeRe  = regexp.MustCompile(`(?i)^gemini-(?:[4-9](?:\.\d+)?)-([a-z][a-z0-9]*)`)
+	geminiCodeRe  = regexp.MustCompile(`(?i)^gemini-(?:(?:[4-9](?:\.\d+)?)-)?([a-z][a-z0-9]*)`)
 )
 
 func initCatalog() {
@@ -295,6 +298,14 @@ func autoFormatDynamicModelName(slug string) string {
 		}
 		return "Gemini " + ver + " " + code + suffix
 	}
+	if m := geminiUnverRe.FindStringSubmatch(slug); len(m) >= 2 {
+		code := capFirst(m[1])
+		suffix := ""
+		if len(m) >= 3 && m[2] != "" {
+			suffix = " " + capFirst(m[2])
+		}
+		return "Gemini " + code + suffix
+	}
 	if m := claudeDynRe.FindStringSubmatch(slug); len(m) == 4 {
 		return "Claude " + capFirst(m[1]) + " " + m[2] + "." + m[3]
 	}
@@ -320,6 +331,8 @@ func BuildCompactModelLabel(modelID, displayName string) (string, string) {
 		return "Hydrogen", "H"
 	case strings.Contains(lower, "neon"):
 		return "Neon", "N"
+	case strings.Contains(lower, "helium"):
+		return "Helium", "He"
 	case strings.Contains(lower, "pro") && strings.HasPrefix(lower, "gemini"):
 		return "Pro", "P"
 	case strings.Contains(lower, "flash") && strings.HasPrefix(lower, "gemini"):

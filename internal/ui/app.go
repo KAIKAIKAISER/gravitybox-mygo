@@ -34,7 +34,7 @@ import (
 	"gravitybox-mygo/resources"
 )
 
-const appVersion = "1.3.1"
+const appVersion = "1.4.0"
 
 var (
 	svgOverview    = mygoui.MustParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`))
@@ -106,6 +106,7 @@ type App struct {
 	usagePeriod         int    // 0: 今日, 1: 近 7 天, 2: 近 30 天, 3: 全部
 	usageAcctFilter     string // "全部账号" or email
 	usageGroupMode      int    // 0: 按模型, 1: 按档位
+	eventsGroupMode     int    // 0: 按时间, 1: 按会话
 	insightsRangeIdx    int    // 0: 近 7 天, 1: 近 30 天, 2: 全部
 	privacyMask         bool   // 隐私脱敏开关 (Ctrl+Shift+M)
 
@@ -831,6 +832,14 @@ func (a *App) maskName(name string) string {
 	return string(r[:1]) + "***"
 }
 
+func (a *App) displayModelName(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "未知模型"
+	}
+	return hud.ResolveModelCapacity(raw).DisplayName
+}
+
 func (a *App) checkPricingAsync() {
 	a.statusNotice = "正在同步最新模型价格基准…"
 	a.invalidateVisible()
@@ -1010,7 +1019,7 @@ func (a *App) popoverView(c *mygoui.Context) {
 							for i := 0; i < limit; i++ {
 								m := a.popoverUsage.Models[i]
 								mygoui.Row(c.Key("pm-"+m.Model)).Gap(6).AlignItems(mygoui.Center).Children(func() {
-									mygoui.Text(c, m.Model).FontSize(12).Bold().NoWrap().Grow(1)
+									mygoui.Text(c, a.displayModelName(m.Model)).FontSize(12).Bold().NoWrap().Grow(1)
 									mygoui.Text(c, usage.FormatTokens(m.TotalTokens)).FontSize(12).TextColor(t.TextMuted).NoWrap()
 								})
 							}

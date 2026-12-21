@@ -250,3 +250,19 @@ func TestLiveCodexMetricsIfPresent(t *testing.T) {
 			p.Stats.LastModel, p.Stats.Tps, p.Stats.Ctx, p.Stats.ContextLimit, p.Stats.CtxPct, p.Stats.SessionCacheRate)
 	}
 }
+
+func TestGeminiHeliumCatalogAndPricing(t *testing.T) {
+	for _, raw := range []string{"gemini-helium", "MODEL_PLACEHOLDER_M556", "Orchestrator (Helium)"} {
+		spec := ResolveModelCapacity(raw)
+		if spec.ModelID != "gemini-helium" {
+			t.Fatalf("ResolveModelCapacity(%q) ModelID = %q, want gemini-helium", raw, spec.ModelID)
+		}
+		if spec.DisplayName != "Gemini Helium" || spec.ShortLabel != "Helium" {
+			t.Fatalf("ResolveModelCapacity(%q) = %+v, want Gemini Helium / Helium", raw, spec)
+		}
+		inR, outR, _, _, ok := LookupPrice(raw, 0)
+		if !ok || inR <= 0 || outR <= 0 {
+			t.Fatalf("LookupPrice(%q) failed: ok=%v in=%.2f out=%.2f", raw, ok, inR, outR)
+		}
+	}
+}

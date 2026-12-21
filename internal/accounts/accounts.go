@@ -19,12 +19,15 @@ import (
 )
 
 const (
-	keyOAuthToken    = "antigravityUnifiedStateSync.oauthToken"
-	keyUserStatus    = "antigravityUnifiedStateSync.userStatus"
-	credServiceLive  = "gemini"
-	credAccountLive  = "antigravity"
-	credServiceAuth2 = "gravitybox.auth2"
-	credServiceVscdb = "gravitybox.vscdb"
+	keyOAuthToken           = "antigravityUnifiedStateSync.oauthToken"
+	keyUserStatus           = "antigravityUnifiedStateSync.userStatus"
+	credServiceLive         = "gemini"
+	credAccountLive         = "antigravity"
+	credAccountLiveUnified  = "antigravity-unified"
+	unifiedSessionFlagKey   = "antigravity-unified-session"
+	unifiedSessionFlagFile  = "jetski-standalone-oauth-token-unified-session"
+	credServiceAuth2        = "gravitybox.auth2"
+	credServiceVscdb        = "gravitybox.vscdb"
 )
 
 var (
@@ -66,6 +69,7 @@ type SavedAccount struct {
 	UpdatedAt             int64               `json:"updated_at,omitempty"`
 	QuotaLastUpdated      int64               `json:"quota_last_updated,omitempty"`
 	Disabled              bool                `json:"disabled,omitempty"`
+	Unified               bool                `json:"unified,omitempty"`
 	Quota                 *quotaBlob          `json:"quota,omitempty"`
 	Windows               []quota.QuotaWindow `json:"-"`
 	MinRemainingPct       float64             `json:"-"`
@@ -137,11 +141,18 @@ func enrichAccountFromDisk(acc *SavedAccount) {
 			continue
 		}
 		var detail struct {
-			Name  string     `json:"name"`
-			Quota *quotaBlob `json:"quota"`
+			Name    string     `json:"name"`
+			Unified bool       `json:"unified"`
+			Quota   *quotaBlob `json:"quota"`
+			Token   *struct {
+				Unified bool `json:"unified"`
+			} `json:"token"`
 		}
 		if json.Unmarshal(raw, &detail) != nil {
 			continue
+		}
+		if !acc.Unified && (detail.Unified || (detail.Token != nil && detail.Token.Unified)) {
+			acc.Unified = true
 		}
 		if acc.Name == "" && detail.Name != "" {
 			acc.Name = detail.Name
@@ -358,12 +369,33 @@ func SnapshotCurrentFromVscdb(ctx context.Context, email, name, tier string, fam
 	}
 
 	savedCred := false
+	slotIsUnified := false
 	var credErr error
 
-	// 1. Antigravity 2.34.0+: live OAuth token stored in Credential Manager "gemini:antigravity".
-	if raw, found, rErr := credReadFn(credServiceLive, credAccountLive); rErr != nil {
-		credErr = rErr
-	} else if found && strings.TrimSpace(raw) != "" {
+	// 1. Antigravity 2.34.0+ / 2.40.0+: live OAuth token stored in "gemini:antigravity-unified" or "gemini:antigravity".
+	flagUnified := isUnifiedSessionFlagPresent()
+	slotCandidates := []struct {
+		acct    string
+		unified bool
+	}{
+		{credAccountLive, false},
+		{credAccountLiveUnified, true},
+	}
+	if flagUnified {
+		slotCandidates[0], slotCandidates[1] = slotCandidates[1], slotCandidates[0]
+	}
+
+	for _, sc := range slotCandidates {
+		raw, found, rErr := credReadFn(credServiceLive, sc.acct)
+		if rErr != nil {
+			if credErr == nil {
+				credErr = rErr
+			}
+			continue
+		}
+		if !found || strings.TrimSpace(raw) == "" {
+			continue
+		}
 		var rec struct {
 			IDTokenEmail string `json:"id_token_email"`
 			Token        *struct {
@@ -379,11 +411,14 @@ func SnapshotCurrentFromVscdb(ctx context.Context, email, name, tier string, fam
 			}
 			if credEmail != "" && !strings.EqualFold(credEmail, email) {
 				return fmt.Errorf("当前凭据属于 %s，与界面检测到的 %s 不一致，请刷新配额后再保存", credEmail, email)
-			} else if wErr := credWriteFn(credServiceAuth2, email, raw); wErr != nil {
+			}
+			if wErr := credWriteFn(credServiceAuth2, email, raw); wErr != nil {
 				credErr = wErr
 			} else {
 				savedCred = true
+				slotIsUnified = sc.unified || flagUnified
 			}
+			break
 		}
 	}
 
@@ -433,6 +468,9 @@ func SnapshotCurrentFromVscdb(ctx context.Context, email, name, tier string, fam
 			if tier != "" {
 				list[i].SubscriptionTier = tier
 			}
+			if savedCred {
+				list[i].Unified = slotIsUnified
+			}
 			if qb != nil {
 				list[i].Quota = qb
 				list[i].QuotaLastUpdated = now
@@ -452,11 +490,12 @@ func SnapshotCurrentFromVscdb(ctx context.Context, email, name, tier string, fam
 			LastUsed:         now,
 			UpdatedAt:        now,
 			QuotaLastUpdated: now,
+			Unified:          slotIsUnified,
 			Quota:            qb,
 		})
 	}
 	if qb != nil {
-		_ = writeAccountDetailFile(targetID, email, name, qb)
+		_ = writeAccountDetailFile(targetID, email, name, qb, slotIsUnified)
 	}
 	if err := saveIndex(targetID, list); err != nil {
 		return err
@@ -513,18 +552,22 @@ func buildQuotaBlob(tier string, now int64, families []quota.FamilyQuota) *quota
 	return qb
 }
 
-func writeAccountDetailFile(id, email, name string, qb *quotaBlob) error {
+func writeAccountDetailFile(id, email, name string, qb *quotaBlob, unified bool) error {
 	dir := filepath.Join(config.StateDir(), "accounts")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	payload := map[string]any{
-		"id":                 id,
-		"email":              email,
-		"name":               name,
-		"quota":              qb,
-		"quota_last_updated": qb.LastUpdated,
+	detailPath := filepath.Join(dir, id+".json")
+	payload := make(map[string]any)
+	if oldRaw, err := os.ReadFile(detailPath); err == nil {
+		_ = json.Unmarshal(oldRaw, &payload)
 	}
+	payload["id"] = id
+	payload["email"] = email
+	payload["name"] = name
+	payload["unified"] = unified
+	payload["quota"] = qb
+	payload["quota_last_updated"] = qb.LastUpdated
 	b, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err
@@ -533,7 +576,45 @@ func writeAccountDetailFile(id, email, name string, qb *quotaBlob) error {
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(dir, id+".json"))
+	return os.Rename(tmp, detailPath)
+}
+
+func isUnifiedSessionFlagPresent() bool {
+	gDir := config.GeminiDir()
+	for _, name := range []string{unifiedSessionFlagKey, unifiedSessionFlagFile} {
+		p := filepath.Join(gDir, name)
+		st, err := os.Lstat(p)
+		if err == nil && st.Mode()&os.ModeSymlink == 0 && st.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
+}
+
+func writeUnifiedSessionFlag() error {
+	gDir := config.GeminiDir()
+	if err := os.MkdirAll(gDir, 0o700); err != nil {
+		return err
+	}
+	p := filepath.Join(gDir, unifiedSessionFlagKey)
+	if st, err := os.Lstat(p); err == nil {
+		if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+			return errors.New("拒绝覆盖异常会话标志文件")
+		}
+		return nil
+	}
+	return os.WriteFile(p, []byte("1\n"), 0o600)
+}
+
+func removeUnifiedSessionFlags() error {
+	gDir := config.GeminiDir()
+	for _, name := range []string{unifiedSessionFlagKey, unifiedSessionFlagFile} {
+		p := filepath.Join(gDir, name)
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 // RenameAccount updates the display name of a saved account.
@@ -631,14 +712,16 @@ func SwitchAccount(ctx context.Context, email, appDir string, debugPort int) err
 		return err
 	}
 	var targetID string
+	var targetUnified bool
 	for _, acc := range list {
 		if strings.EqualFold(acc.Email, email) || acc.ID == email {
 			targetID = acc.ID
+			targetUnified = acc.Unified
 			break
 		}
 	}
 
-	// Prefer Antigravity 2.34.0 StoredToken snapshot (or legacy Electron account token converted cleanly).
+	// Prefer Antigravity 2.34.0+ / 2.40.0+ StoredToken snapshot (or legacy Electron account token converted cleanly).
 	auth2Raw, auth2Found, auth2Err := credReadFn(credServiceAuth2, email)
 	if !auth2Found || strings.TrimSpace(auth2Raw) == "" {
 		if legacyRaw, lErr := readLegacyTokenAsStoredToken(targetID, email); lErr == nil && legacyRaw != "" {
@@ -653,8 +736,40 @@ func SwitchAccount(ctx context.Context, email, appDir string, debugPort int) err
 				return fmt.Errorf("关闭 Antigravity 失败: %w", err)
 			}
 		}
-		if err := credWriteFn(credServiceLive, credAccountLive, auth2Raw); err != nil {
-			return fmt.Errorf("写入 Antigravity 登录凭据失败: %w", err)
+
+		prevLegacy, prevLegacyOK, _ := credReadFn(credServiceLive, credAccountLive)
+		prevUnified, prevUnifiedOK, _ := credReadFn(credServiceLive, credAccountLiveUnified)
+		restoreSlots := func() {
+			if prevLegacyOK {
+				_ = credWriteFn(credServiceLive, credAccountLive, prevLegacy)
+			} else {
+				_ = credDeleteFn(credServiceLive, credAccountLive)
+			}
+			if prevUnifiedOK {
+				_ = credWriteFn(credServiceLive, credAccountLiveUnified, prevUnified)
+			} else {
+				_ = credDeleteFn(credServiceLive, credAccountLiveUnified)
+			}
+		}
+
+		if targetUnified {
+			if err := credWriteFn(credServiceLive, credAccountLiveUnified, auth2Raw); err != nil {
+				return fmt.Errorf("写入 Antigravity Unified 登录凭据失败: %w", err)
+			}
+			if err := writeUnifiedSessionFlag(); err != nil {
+				restoreSlots()
+				return fmt.Errorf("写入 Unified 会话标志失败: %w", err)
+			}
+			_ = credDeleteFn(credServiceLive, credAccountLive)
+		} else {
+			if err := credWriteFn(credServiceLive, credAccountLive, auth2Raw); err != nil {
+				return fmt.Errorf("写入 Antigravity 登录凭据失败: %w", err)
+			}
+			if err := removeUnifiedSessionFlags(); err != nil {
+				restoreSlots()
+				return fmt.Errorf("清理 Unified 会话标志失败: %w", err)
+			}
+			_ = credDeleteFn(credServiceLive, credAccountLiveUnified)
 		}
 		updateAppStorageUsername(email)
 

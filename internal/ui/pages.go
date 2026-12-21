@@ -153,7 +153,7 @@ func (a *App) overviewPage(c *mygoui.Context) {
 				pct := float64(m.TotalTokens) * 100 / float64(total)
 				mygoui.Column(c.Key("topm-"+m.Model)).Gap(4).Padding(6, 0).Children(func() {
 					mygoui.Row(c).AlignItems(mygoui.Center).Children(func() {
-						mygoui.Text(c, m.Model).FontSize(13).Bold().Grow(1)
+						mygoui.Text(c, a.displayModelName(m.Model)).FontSize(13).Bold().Grow(1)
 						mygoui.Text(c, fmt.Sprintf("%s Token", usage.FormatTokens(m.TotalTokens))).FontSize(12).Bold()
 					})
 					mygoui.Meter(c, pct, 0, 100, &mygoui.MeterLevels{
@@ -406,7 +406,7 @@ func (a *App) usagePage(c *mygoui.Context) {
 					acctFilter = "all"
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				path, nRows, err := usage.ExportCSV(ctx, a.usagePeriod, acctFilter)
+				path, nRows, err := usage.ExportCSVWithOptions(ctx, a.usagePeriod, acctFilter, a.privacyMask)
 				cancel()
 				if err != nil {
 					a.statusNotice = fmt.Sprintf("CSV 导出失败: %v", err)
@@ -551,7 +551,7 @@ func (a *App) usagePage(c *mygoui.Context) {
 				a.modelIconBadge(c, iconKey)
 				mygoui.Column(c).Grow(1).Gap(2).Children(func() {
 					mygoui.Row(c).Gap(6).AlignItems(mygoui.Center).Children(func() {
-						mygoui.Text(c, m.Model).FontSize(13).Bold().NoWrap()
+						mygoui.Text(c, a.displayModelName(m.Model)).FontSize(13).Bold().NoWrap()
 						if a.usageGroupMode == 1 {
 							effLabel := m.Effort
 							if effLabel == "" {
